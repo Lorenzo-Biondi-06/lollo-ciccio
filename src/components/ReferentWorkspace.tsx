@@ -1,7 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  Banknote,
   CalendarDays,
   Camera,
   Check,
@@ -55,7 +54,7 @@ import type { BiometricCapability } from '../lib/biometrics';
 import type { ReverseReferent, ReverseTask, ReverseTaskCategory } from '../types/referents';
 import type { FullEvent } from '../types';
 
-type ReferentTab = 'dashboard' | 'events' | 'cash' | 'buste' | 'referents' | 'tasks';
+type ReferentTab = 'dashboard' | 'events' | 'buste' | 'referents' | 'tasks';
 type EventListFilter = 'ALL' | 'OPEN_MANCANTI' | 'UNPAID_BUSTA';
 type RankingMode = 'average' | 'total' | 'event';
 type RankingMetric = 'people' | 'presales' | 'tables';
@@ -563,7 +562,6 @@ export function ReferentWorkspace({
   }[] = [
     { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
     { id: 'events', label: 'Serate', shortLabel: 'Serate', icon: CalendarDays },
-    { id: 'cash', label: 'Raccolta soldi', shortLabel: 'Raccolta', icon: Banknote },
     { id: 'buste', label: 'Buste & Saldi', shortLabel: 'Buste', icon: Wallet },
     ...(profile?.is_manager
       ? [
@@ -989,9 +987,23 @@ export function ReferentWorkspace({
         )}
 
         {/* ================================================================== */}
-        {/* TAB 2 (DETAIL): SERATA SINGOLA (identica a Lollo)                   */}
+        {/* TAB 2 (DETAIL): SERATA SINGOLA O RACCOLTA SOLDI DA SERATA          */}
         {/* ================================================================== */}
-        {activeTab === 'events' && selectedTeamEvent ? (
+        {activeTab === 'events' && selectedTeamEvent && cashEventId === selectedTeamEvent.id ? (
+          <CashCollectionView
+            events={portal.fullEvents}
+            selectedEventId={cashEventId}
+            onSelectEvent={setCashEventId}
+            staffData={portal.staffDataAdapter}
+            venues={portal.venuesList}
+            canUndo={false}
+            lastUndoLabel={null}
+            onUndo={async () => {}}
+            onOpenEventInStaff={() => setCashEventId(null)}
+            onBack={() => setCashEventId(null)}
+            hideEventSelector={true}
+          />
+        ) : activeTab === 'events' && selectedTeamEvent ? (
           <StaffEventDetail
             event={selectedTeamEvent}
             mainSummary={undefined}
@@ -1008,14 +1020,14 @@ export function ReferentWorkspace({
             lastRedoLabel={null}
             onUndo={async () => {}}
             onRedo={async () => {}}
-            onBack={() => setSelectedEventId(null)}
+            onBack={() => {
+              setCashEventId(null);
+              setSelectedEventId(null);
+            }}
             onTriggerTicketSmsSync={
               previewReferentId ? undefined : async () => setTicketSmsModalOpen(true)
             }
-            onOpenCashCollection={() => {
-              setCashEventId(selectedTeamEvent.id);
-              setActiveTab('cash');
-            }}
+            onOpenCashCollection={() => setCashEventId(selectedTeamEvent.id)}
             onSyncPresalesToMain={async () => {}}
             onAddPresale={portal.staffDataAdapter.addStaffPresale}
             onUpdatePresale={portal.staffDataAdapter.updateStaffPresale}
@@ -1029,24 +1041,6 @@ export function ReferentWorkspace({
             onAssignMemberPlan={portal.assignMemberPlan}
             onQuickCreateMember={portal.quickCreateMember}
             hideOwnerMargin={true}
-          />
-        ) : activeTab === 'cash' ? (
-          /* ================================================================== */
-          /* TAB 3: RACCOLTA SOLDI (identica a Lollo)                           */
-          /* ================================================================== */
-          <CashCollectionView
-            events={portal.fullEvents}
-            selectedEventId={cashEventId}
-            onSelectEvent={setCashEventId}
-            staffData={portal.staffDataAdapter}
-            venues={portal.venuesList}
-            canUndo={false}
-            lastUndoLabel={null}
-            onUndo={async () => {}}
-            onOpenEventInStaff={(evId) => {
-              setSelectedEventId(evId);
-              setActiveTab('events');
-            }}
           />
         ) : (
         <div className="mx-auto max-w-5xl px-4 lg:px-7 py-5 space-y-5">
@@ -2258,7 +2252,7 @@ export function ReferentWorkspace({
       <nav
         aria-label="Navigazione inferiore Referenti"
         className={`lg:hidden fixed bottom-0 inset-x-0 z-30 apple-chrome grid ${
-          navItems.length === 6 ? 'grid-cols-6' : 'grid-cols-5'
+          navItems.length === 5 ? 'grid-cols-5' : 'grid-cols-4'
         } px-0.5 pt-1.5`}
         style={{
           paddingBottom: 'calc(env(safe-area-inset-bottom) + 6px)',

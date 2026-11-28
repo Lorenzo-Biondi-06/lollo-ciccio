@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Banknote,
   Check,
@@ -87,6 +88,8 @@ export function CashCollectionView({
   lastUndoLabel,
   onUndo,
   onOpenEventInStaff,
+  onBack,
+  hideEventSelector = false,
 }: {
   events: FullEvent[];
   selectedEventId: string | null;
@@ -97,6 +100,8 @@ export function CashCollectionView({
   lastUndoLabel: string | null;
   onUndo: () => Promise<void>;
   onOpenEventInStaff: (eventId: string) => void;
+  onBack?: () => void;
+  hideEventSelector?: boolean;
 }) {
   const [activeTab, setActiveTab] = useState<CashTab>('collect');
   const [prFilter, setPrFilter] = useState<PrListFilter>('OWING');
@@ -413,17 +418,39 @@ export function CashCollectionView({
     <div className="mx-auto w-full max-w-[1040px] px-4 sm:px-6 lg:px-8 pt-4 pb-28 lg:pb-12 space-y-5">
       {/* Header + Event Selector */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <h1 className="text-[26px] sm:text-[32px] font-bold tracking-tight">Raccolta soldi</h1>
-          <span
-            className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
-            style={{
-              backgroundColor: 'var(--accent-subtle)',
-              color: 'var(--accent)',
-            }}
-          >
-            {staffData.group.name}
-          </span>
+        <div className="flex items-center gap-2.5 min-w-0">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Torna alla serata"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full apple-surface apple-press cursor-pointer"
+              style={{ color: 'var(--ink-primary)' }}
+            >
+              <ArrowLeft className="h-4.5 w-4.5" aria-hidden="true" />
+            </button>
+          )}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-[26px] sm:text-[32px] font-bold tracking-tight truncate">
+                Raccolta soldi
+              </h1>
+              <span
+                className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold shrink-0"
+                style={{
+                  backgroundColor: 'var(--accent-subtle)',
+                  color: 'var(--accent)',
+                }}
+              >
+                {staffData.group.name}
+              </span>
+            </div>
+            {hideEventSelector && (
+              <div className="text-[12px] font-medium truncate" style={{ color: 'var(--ink-secondary)' }}>
+                {formatDateDayMonth(activeEvent.event_date)} · {activeEvent.title} ({activeEvent.venue_name})
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -462,7 +489,8 @@ export function CashCollectionView({
       </div>
 
       {/* Active Event Switcher Bar */}
-      <div className="apple-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 overflow-hidden">
+      {!hideEventSelector && (
+        <div className="apple-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 overflow-hidden">
         <div className="flex items-center gap-2.5 min-w-0 flex-1 w-full">
           <span
             className="h-3 w-3 rounded-full shrink-0"
@@ -527,7 +555,8 @@ export function CashCollectionView({
           Dettaglio serata
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
-      </div>
+        </div>
+      )}
 
       {/* Live Cash Progress Hero */}
       <section className="apple-card overflow-hidden">

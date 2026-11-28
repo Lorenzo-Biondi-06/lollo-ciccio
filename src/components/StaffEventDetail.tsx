@@ -717,33 +717,34 @@ export function StaffEventDetail({
                           {r.fullName}
                         </span>
                       )}
-                      {r.member && !r.isSelf && plans.length > 0 ? (
-                        <select
-                          aria-label={`Piano busta ${r.displayName}`}
-                          value={r.member.plan_id || ''}
-                          onChange={(e) => onAssignMemberPlan(r.member!, e.target.value || null)}
-                          className="apple-input apple-select rounded-[8px] pl-2.5 pr-7 py-1 text-[16px] md:text-[12px] font-medium cursor-pointer max-w-full"
-                          style={{
-                            color: 'var(--ink-secondary)',
-                          }}
-                        >
-                          {plans.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              Piano: {p.name}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <span
-                          className="rounded-full px-2 py-0.5 text-[11px] font-medium"
-                          style={{
-                            backgroundColor: 'var(--bg-surface-secondary)',
-                            color: 'var(--ink-secondary)',
-                          }}
-                        >
-                          {r.planName}
-                        </span>
-                      )}
+                      {!hideOwnerMargin &&
+                        (r.member && !r.isSelf && plans.length > 0 ? (
+                          <select
+                            aria-label={`Piano busta ${r.displayName}`}
+                            value={r.member.plan_id || ''}
+                            onChange={(e) => onAssignMemberPlan(r.member!, e.target.value || null)}
+                            className="apple-input apple-select rounded-[8px] pl-2.5 pr-7 py-1 text-[16px] md:text-[12px] font-medium cursor-pointer max-w-full"
+                            style={{
+                              color: 'var(--ink-secondary)',
+                            }}
+                          >
+                            {plans.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                Piano: {p.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span
+                            className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                            style={{
+                              backgroundColor: 'var(--bg-surface-secondary)',
+                              color: 'var(--ink-secondary)',
+                            }}
+                          >
+                            {r.planName}
+                          </span>
+                        ))}
                     </div>
 
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] tabular-nums" style={{ color: 'var(--ink-secondary)' }}>

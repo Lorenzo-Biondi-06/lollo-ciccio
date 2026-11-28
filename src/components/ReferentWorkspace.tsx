@@ -26,6 +26,7 @@ import {
   Sun,
   Trash2,
   Trophy,
+  User,
   UserPlus,
   Users,
   Wallet,
@@ -974,9 +975,6 @@ export function ReferentWorkspace({
                       </span>
                       Classifica Referenti
                     </h1>
-                    <p className="mt-0.5 text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                      Confronto diretto tra tutti i referenti Reverse
-                    </p>
                   </div>
 
                   <SegmentedControl
@@ -1091,8 +1089,8 @@ export function ReferentWorkspace({
                                 <span
                                   className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold"
                                   style={{
-                                    backgroundColor: rankBadge.bg,
-                                    color: rankBadge.color,
+                                    backgroundColor: `${row.peer.color || '#34C759'}22`,
+                                    color: row.peer.color || '#34C759',
                                   }}
                                 >
                                   <span aria-hidden="true">{rankBadge.emoji}</span>
@@ -1145,48 +1143,42 @@ export function ReferentWorkspace({
                       color: profile?.color || '#34C759',
                     }}
                   >
-                    <LayoutDashboard className="h-5 w-5" aria-hidden="true" />
+                    <User className="h-5 w-5" aria-hidden="true" />
                   </span>
                   <div className="min-w-0">
                     <h2 className="text-[19px] font-bold tracking-tight truncate">
                       {profile?.display_name || 'Il tuo andamento'}
                     </h2>
-                    <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                      Il tuo andamento personale sui locali assegnati
-                    </p>
                   </div>
                 </div>
 
-                {/* Assigned Venues Info Pill */}
-                <div
-                  className="rounded-[14px] p-3.5 flex flex-wrap items-center gap-2 text-[12px]"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    boxShadow: 'var(--shadow-card)',
-                  }}
-                >
-                  <span
-                    className="inline-flex items-center gap-1.5 font-semibold"
-                    style={{ color: 'var(--ink-secondary)' }}
-                  >
-                    <MapPin className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-                    Locali inclusi nelle tue medie:
-                  </span>
+                {/* Assigned Venues Badges */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                   {assignedVenueSet.size > 0 ? (
                     Array.from(assignedVenueSet).map((vid) => (
                       <span
                         key={vid}
-                        className="rounded-full px-2.5 py-0.5 font-semibold"
+                        className="rounded-full px-3 py-1 font-semibold"
                         style={{
-                          backgroundColor: 'var(--accent-subtle)',
+                          backgroundColor: 'var(--bg-surface)',
                           color: 'var(--accent)',
+                          boxShadow: 'var(--shadow-card)',
                         }}
                       >
                         {venuesById.get(vid)?.name || 'Locale'}
                       </span>
                     ))
                   ) : (
-                    <span style={{ color: 'var(--ink-primary)' }}>Tutti i locali Reverse</span>
+                    <span
+                      className="rounded-full px-3 py-1 font-semibold"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        color: 'var(--ink-primary)',
+                        boxShadow: 'var(--shadow-card)',
+                      }}
+                    >
+                      Tutti i locali
+                    </span>
                   )}
                 </div>
 
@@ -1306,19 +1298,13 @@ export function ReferentWorkspace({
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]"
                       style={{
                         backgroundColor: 'rgba(191, 90, 242, 0.16)',
+                        color: '#BF5AF2',
                       }}
                     >
-                      <img
-                        src={`${import.meta.env.BASE_URL}logos/reverse-s.png`}
-                        alt="Reverse"
-                        className="h-6 w-6 object-contain"
-                      />
+                      <Users className="h-5 w-5" aria-hidden="true" />
                     </span>
                     <div>
                       <h2 className="text-[19px] font-bold tracking-tight">Reverse</h2>
-                      <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                        Andamento trasparente di tutto lo staff Reverse serata per serata
-                      </p>
                     </div>
                   </div>
 
@@ -1525,9 +1511,6 @@ export function ReferentWorkspace({
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                 <div>
                   <h1 className="text-[22px] font-bold tracking-tight">Serate</h1>
-                  <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                    Gestisci le tue prevendite, i tavoli e tutti i numeri dei tuoi PR
-                  </p>
                 </div>
 
                 {!previewReferentId && (
@@ -1624,9 +1607,6 @@ export function ReferentWorkspace({
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                 <div>
                   <h1 className="text-[22px] font-bold tracking-tight">Buste &amp; Saldi</h1>
-                  <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                    Riepilogo delle tue buste in arrivo e di quelle già saldate
-                  </p>
                 </div>
 
                 <SegmentedControl
@@ -1805,10 +1785,6 @@ export function ReferentWorkspace({
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                 <div>
                   <h1 className="text-[22px] font-bold tracking-tight">Referenti</h1>
-                  <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                    Abilita i tuoi PR come referenti: li vedrai qui, nella squadra di Reverse e in
-                    classifica
-                  </p>
                 </div>
 
                 {!previewReferentId && (
@@ -1988,9 +1964,6 @@ export function ReferentWorkspace({
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                 <div>
                   <h1 className="text-[22px] font-bold tracking-tight">Task &amp; Liste PR</h1>
-                  <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                    Spunta i task completati e aggiungi eventuali note di aggiornamento
-                  </p>
                 </div>
 
                 <SegmentedControl

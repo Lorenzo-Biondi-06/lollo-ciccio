@@ -18,7 +18,7 @@ import { useTicketSmsData } from './hooks/useTicketSmsData';
 import { useReverseReferentsAdmin } from './hooks/useReverseReferentsAdmin';
 import { LockScreen } from './components/LockScreen';
 import { BiometricSetupModal } from './components/BiometricSetupModal';
-import { AppShell, type NavTab } from './components/AppShell';
+import { AppShell, type AppWorkspace, type NavTab } from './components/AppShell';
 import { EventWorkspace } from './components/EventWorkspace';
 import { NewEventModal } from './components/NewEventModal';
 import { SpotlightSearch } from './components/SpotlightSearch';
@@ -54,7 +54,24 @@ export default function App() {
   const [bioCap, setBioCap] = useState<BiometricCapability | null>(null);
   const [showBioPrompt, setShowBioPrompt] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<NavTab>('events');
+  const [workspace, setWorkspace] = useState<AppWorkspace>(() => {
+    try {
+      const saved = localStorage.getItem('lc_last_workspace');
+      if (saved === 'staff') return 'staff';
+    } catch {
+      // ignore
+    }
+    return 'team';
+  });
+  const [activeTab, setActiveTab] = useState<NavTab>(() => {
+    try {
+      const saved = localStorage.getItem('lc_last_workspace');
+      if (saved === 'staff') return 'staff_events';
+    } catch {
+      // ignore
+    }
+    return 'events';
+  });
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [cashEventId, setCashEventId] = useState<string | null>(null);
   const [newEventOpen, setNewEventOpen] = useState(false);
@@ -128,8 +145,21 @@ export default function App() {
   });
   const referentsAdmin = useReverseReferentsAdmin(adminUnlocked && ownerPromoterId === 'lollo');
 
+  const handleToggleWorkspace = () => {
+    setWorkspace((prev) => {
+      const next: AppWorkspace = prev === 'team' ? 'staff' : 'team';
+      try {
+        localStorage.setItem('lc_last_workspace', next);
+      } catch {
+        // ignore
+      }
+      setActiveTab(next === 'staff' ? 'staff_events' : 'events');
+      return next;
+    });
+  };
+
   const handleSelectNavTab = (tab: NavTab) => {
-    if (tab === activeTab && (tab === 'events' || tab === 'staff') && selectedEventId) {
+    if (tab === activeTab && (tab === 'events' || tab === 'staff_events') && selectedEventId) {
       setSelectedEventId(null);
     }
     setActiveTab(tab);
@@ -185,7 +215,7 @@ export default function App() {
 
   const handleOpenEventFromAnywhere = (eventId: string) => {
     setSelectedEventId(eventId);
-    setActiveTab((cur) => (cur === 'staff' ? 'staff' : 'events'));
+    setActiveTab(workspace === 'staff' ? 'staff_events' : 'events');
   };
 
   if (!authReady) {
@@ -285,17 +315,19 @@ export default function App() {
         </Suspense>
       ) : (
         <AppShell
+          workspace={workspace}
+          onToggleWorkspace={handleToggleWorkspace}
           activeTab={activeTab}
           onSelectTab={handleSelectNavTab}
           teamName={data.settings.team_name}
           staffName={staffData.group.name}
+          ownerPromoterId={ownerPromoterId}
           userDisplayName={currentAccount.displayName}
           userColor={currentAccount.color}
           syncState={data.syncState}
           openMancantiCount={openMancantiCount}
-          openStaffMancantiCount={
-            openStaffMancantiCount + (ownerPromoterId === 'lollo' ? referentsAdmin.pendingAuditCount : 0)
-          }
+          openStaffMancantiCount={openStaffMancantiCount}
+          pendingAuditCount={ownerPromoterId === 'lollo' ? referentsAdmin.pendingAuditCount : 0}
           canUndo={data.canUndo}
           undoCount={data.undoCount}
           lastUndoLabel={data.lastUndoLabel}
@@ -386,8 +418,32 @@ export default function App() {
                   </div>
                 }
               >
-                {activeTab === 'staff' && (
+                {(activeTab === 'staff_events' ||
+                  activeTab === 'staff_ledger' ||
+                  activeTab === 'staff_team' ||
+                  activeTab === 'staff_referents') && (
                   <StaffWorkspace
+                    section={
+                      activeTab === 'staff_ledger'
+                        ? 'ledger'
+                        : activeTab === 'staff_team'
+                          ? 'team'
+                          : activeTab === 'staff_referents'
+                            ? 'referents'
+                            : 'events'
+                    }
+                    onSelectSection={(next) => {
+                      setWorkspace('staff');
+                      setActiveTab(
+                        next === 'ledger'
+                          ? 'staff_ledger'
+                          : next === 'team'
+                            ? 'staff_team'
+                            : next === 'referents'
+                              ? 'staff_referents'
+                              : 'staff_events'
+                      );
+                    }}
                     events={data.events}
                     mainSummaries={data.summaries}
                     ownerPromoterId={ownerPromoterId}
@@ -409,7 +465,8 @@ export default function App() {
                     }
                     onOpenCashCollection={(eventId) => {
                       setCashEventId(eventId);
-                      setActiveTab('cash');
+                      setWorkspace('staff');
+                      setActiveTab('staff_cash');
                     }}
                     onSyncPresalesToMain={async (eventId, quantity, revenue, oneToOne) => {
                       await data.upsertPresalesBatch(
@@ -435,7 +492,7 @@ export default function App() {
                   />
                 )}
 
-                {activeTab === 'cash' && (
+                {activeTab === 'staff_cash' && (
                   <CashCollectionView
                     events={data.events}
                     selectedEventId={cashEventId ?? selectedEventId}
@@ -447,7 +504,8 @@ export default function App() {
                     onUndo={data.undo}
                     onOpenEventInStaff={(eventId) => {
                       setSelectedEventId(eventId);
-                      setActiveTab('staff');
+                      setWorkspace('staff');
+                      setActiveTab('staff_events');
                     }}
                   />
                 )}

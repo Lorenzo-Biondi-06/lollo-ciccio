@@ -15,7 +15,6 @@ import {
   Sliders,
   Trash2,
   UserPlus,
-  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -50,7 +49,7 @@ import type {
   StaffTier,
 } from '../types/staff';
 
-type WorkspaceSection = 'events' | 'ledger' | 'team' | 'referents';
+export type StaffWorkspaceSection = 'events' | 'ledger' | 'team' | 'referents';
 type EventListFilter = 'ALL' | 'OPEN_MANCANTI' | 'UNPAID_BUSTA';
 type LedgerMode = 'by_pr' | 'by_event';
 type LedgerFilter = 'OPEN' | 'MANCANTI' | 'BUSTE' | 'ALL';
@@ -209,6 +208,8 @@ export function StaffWorkspace({
   onTriggerTicketSmsSync,
   onOpenCashCollection,
   onSyncPresalesToMain,
+  section,
+  onSelectSection,
   referentsAdmin,
   onPreviewReferent,
 }: {
@@ -236,10 +237,11 @@ export function StaffWorkspace({
     revenue: number,
     oneToOne: number
   ) => Promise<void>;
+  section: StaffWorkspaceSection;
+  onSelectSection: (next: StaffWorkspaceSection) => void;
   referentsAdmin?: ReturnType<typeof useReverseReferentsAdmin>;
   onPreviewReferent?: (referentId: string) => void;
 }) {
-  const [section, setSection] = useState<WorkspaceSection>('events');
   const [search, setSearch] = useState('');
   const [listFilter, setListFilter] = useState<EventListFilter>('ALL');
 
@@ -649,11 +651,8 @@ export function StaffWorkspace({
 
   const jumpToEvent = (eventId: string) => {
     onSelectEvent(eventId);
-    setSection('events');
+    onSelectSection('events');
   };
-
-  const openPendingCount =
-    crossEventAnalytics.openMancantiEventsCount + crossEventAnalytics.openBusteEventsCount;
 
   const renderStaffEventCard = (ev: FullEvent, isActive: boolean) => {
     const ss = staffData.summariesByEvent.get(ev.id);
@@ -778,61 +777,6 @@ export function StaffWorkspace({
 
   return (
     <div className="min-h-[calc(100dvh-56px)] lg:min-h-dvh flex flex-col">
-      {/* Top Personal Staff Sub-Navigation Bar */}
-      <div
-        className="sticky top-[calc(52px+env(safe-area-inset-top))] lg:top-0 z-20 apple-chrome px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
-        style={{ borderBottom: '0.5px solid var(--separator)' }}
-      >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-white"
-            style={{
-              background:
-                ownerPromoterId === 'ciccio'
-                  ? 'linear-gradient(135deg, #32ADE6 0%, #0071E3 100%)'
-                  : 'linear-gradient(135deg, #5856D6 0%, #AF52DE 100%)',
-            }}
-          >
-            <Users className="h-4 w-4" aria-hidden="true" />
-          </div>
-          <h1 className="text-[16px] font-bold tracking-tight truncate">
-            Staff {staffData.group.name}
-          </h1>
-        </div>
-
-        <SegmentedControl
-          ariaLabel="Sezioni staff"
-          size="sm"
-          className="w-full sm:w-auto"
-          value={section}
-          onChange={(v) => {
-            if (v === 'events' && section === 'events' && selectedEventId) {
-              onSelectEvent(null);
-            }
-            setSection(v);
-          }}
-          options={[
-            { value: 'events', label: 'Serate' },
-            {
-              value: 'ledger',
-              label: openPendingCount > 0 ? `Saldi & Buste (${openPendingCount})` : 'Saldi & Buste',
-            },
-            { value: 'team', label: 'Staff & Piani' },
-            ...(ownerPromoterId === 'lollo' && referentsAdmin
-              ? [
-                  {
-                    value: 'referents' as const,
-                    label:
-                      referentsAdmin.pendingAuditCount > 0
-                        ? `Referenti (${referentsAdmin.pendingAuditCount})`
-                        : 'Referenti',
-                  },
-                ]
-              : []),
-          ]}
-        />
-      </div>
-
       {/* SECTION 4: REFERENTI REVERSE (Lollo-only) */}
       {section === 'referents' && ownerPromoterId === 'lollo' && referentsAdmin && (
         <div className="mx-auto max-w-5xl px-4 lg:px-6 py-4">

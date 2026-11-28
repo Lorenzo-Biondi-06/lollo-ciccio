@@ -143,9 +143,22 @@ function WorkspaceBrandSwitcher({
             className={`flex shrink-0 items-center justify-center rounded-[8px] font-bold text-white ${
               compact ? 'h-7 w-7 text-[11px]' : 'h-8 w-8 text-[12px]'
             }`}
-            style={{ background: badgeGradient }}
+            style={{
+              background:
+                isStaff && ownerPromoterId === 'lollo'
+                  ? 'rgba(191, 90, 242, 0.14)'
+                  : badgeGradient,
+            }}
           >
-            {initials}
+            {isStaff && ownerPromoterId === 'lollo' ? (
+              <img
+                src={`${import.meta.env.BASE_URL}logos/reverse-s.png`}
+                alt="Reverse"
+                className="h-5 w-5 object-contain"
+              />
+            ) : (
+              initials
+            )}
           </motion.span>
         </AnimatePresence>
 

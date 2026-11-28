@@ -323,6 +323,12 @@ export function LockScreen({
         >
           {showBioButton && hasLocalPasskey ? (
             <BioIcon className="h-7 w-7" aria-hidden="true" />
+          ) : mode === 'referent' ? (
+            <img
+              src={`${import.meta.env.BASE_URL}logos/reverse-s.png`}
+              alt="Reverse"
+              className="h-8 w-8 object-contain"
+            />
           ) : (
             <Lock className="h-6 w-6" aria-hidden="true" />
           )}

@@ -663,12 +663,16 @@ export function ReferentWorkspace({
         <div className="p-3.5 space-y-4">
           <div className="flex items-center gap-2.5 px-2 pt-1">
             <div
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-[12px] font-bold text-white"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]"
               style={{
-                background: 'linear-gradient(135deg, #5856D6 0%, #34C759 100%)',
+                backgroundColor: 'rgba(191, 90, 242, 0.14)',
               }}
             >
-              RV
+              <img
+                src={`${import.meta.env.BASE_URL}logos/reverse-s.png`}
+                alt="Reverse"
+                className="h-6 w-6 object-contain"
+              />
             </div>
             <div className="min-w-0">
               <div className="text-[14px] font-bold tracking-tight truncate">Reverse Staff</div>
@@ -953,17 +957,204 @@ export function ReferentWorkspace({
         ) : (
         <div className="mx-auto max-w-5xl px-4 lg:px-7 py-5 space-y-5">
           {/* ================================================================== */}
-          {/* TAB 1: DASHBOARD (Andamento personale SOPRA + Numeri Reverse SOTTO)*/}
+          {/* TAB 1: DASHBOARD (Classifica -> Dati Referente -> Reverse)         */}
           {/* ================================================================== */}
           {activeTab === 'dashboard' && (
             <div className="space-y-8">
-              {/* --- SEZIONE SOPRA: IL MIO ANDAMENTO (senza elenco serate) --- */}
+              {/* --- 1. SEZIONE CLASSIFICA REFERENTI --- */}
               <section className="space-y-4">
-                <div>
-                  <h1 className="text-[22px] font-bold tracking-tight">Dashboard</h1>
-                  <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                    Il tuo andamento personale sui locali assegnati e i numeri globali Reverse
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                  <div>
+                    <h1 className="text-[22px] font-bold tracking-tight flex items-center gap-2">
+                      <span
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px]"
+                        style={{ backgroundColor: 'rgba(255, 149, 0, 0.14)' }}
+                      >
+                        <Trophy className="h-4.5 w-4.5" style={{ color: '#FF9500' }} aria-hidden="true" />
+                      </span>
+                      Classifica Referenti
+                    </h1>
+                    <p className="mt-0.5 text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+                      Confronto diretto tra tutti i referenti Reverse
+                    </p>
+                  </div>
+
+                  <SegmentedControl
+                    size="sm"
+                    value={rankingMode}
+                    onChange={setRankingMode}
+                    options={[
+                      { value: 'average', label: 'Media / Serata' },
+                      { value: 'total', label: 'Totale' },
+                      { value: 'event', label: 'Serata' },
+                    ]}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    className="inline-flex items-center gap-1 rounded-[10px] p-1"
+                    style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
+                  >
+                    {(
+                      [
+                        { id: 'people', label: 'Persone' },
+                        { id: 'presales', label: 'Prevendite' },
+                        { id: 'tables', label: 'Tavoli' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setRankingMetric(m.id)}
+                        className="rounded-[8px] px-3 py-1.5 text-[12px] font-semibold cursor-pointer apple-press"
+                        style={{
+                          backgroundColor: rankingMetric === m.id ? 'var(--bg-surface)' : 'transparent',
+                          color: rankingMetric === m.id ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+                          boxShadow: rankingMetric === m.id ? 'var(--shadow-card)' : 'none',
+                        }}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {rankingMode === 'event' && (
+                    <select
+                      aria-label="Seleziona serata"
+                      value={effectiveRankingEventId}
+                      onChange={(e) => setRankingEventId(e.target.value)}
+                      className="rounded-[10px] px-3 py-2 text-[16px] md:text-[13px] font-medium outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        color: 'var(--ink-primary)',
+                        boxShadow: 'var(--shadow-card)',
+                      }}
+                    >
+                      {reverseEvents.map((ev) => (
+                        <option key={ev.id} value={ev.id}>
+                          {formatDateDayMonth(ev.event_date)} · {ev.title} ({ev.venue_name})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                {rankingMode === 'average' && (
+                  <p className="text-[12px]" style={{ color: 'var(--ink-tertiary)' }}>
+                    La media di ciascun referente è calcolata solo sulle serate dei locali in cui
+                    lavora.
                   </p>
+                )}
+
+                <div className="space-y-2.5">
+                  {leaderboardRows.map((row, idx) => {
+                    const pos = idx + 1;
+                    const rankBadge = RANK_BADGES[pos];
+                    const medalColor =
+                      pos === 1
+                        ? '#FF9500'
+                        : pos === 2
+                          ? '#8E8E93'
+                          : pos === 3
+                            ? '#B87333'
+                            : 'var(--ink-tertiary)';
+
+                    return (
+                      <div
+                        key={row.peer.id}
+                        className="rounded-[15px] p-4 flex items-center justify-between gap-3"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          boxShadow: 'var(--shadow-card)',
+                          border: row.peer.is_me ? '1.5px solid var(--accent)' : 'none',
+                        }}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className="w-7 text-center text-[16px] font-bold tabular-nums shrink-0"
+                            style={{ color: medalColor }}
+                          >
+                            #{pos}
+                          </span>
+                          <ReferentAvatar
+                            name={row.peer.display_name}
+                            color={row.peer.color}
+                            avatarUrl={row.peer.avatar_url}
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[15px] font-semibold truncate">
+                                {row.peer.display_name}
+                              </span>
+                              {rankBadge && (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                  style={{
+                                    backgroundColor: rankBadge.bg,
+                                    color: rankBadge.color,
+                                  }}
+                                >
+                                  <span aria-hidden="true">{rankBadge.emoji}</span>
+                                  {rankBadge.label}
+                                </span>
+                              )}
+                              {row.peer.is_me && (
+                                <span
+                                  className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                  style={{
+                                    backgroundColor: 'var(--accent-subtle)',
+                                    color: 'var(--accent)',
+                                  }}
+                                >
+                                  Tu
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+                              {formatInt(row.presales)} preve · {formatInt(row.tables)} tavoli
+                              {rankingMode === 'average' && ` · ${row.nights} serate`}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right tabular-nums shrink-0">
+                          <div className="text-[10px]" style={{ color: 'var(--ink-tertiary)' }}>
+                            {rankingMode === 'average' ? 'Media' : 'Totale'}
+                          </div>
+                          <div className="text-[20px] font-bold" style={{ color: 'var(--accent)' }}>
+                            {row.score}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* --- 2. SEZIONE DATI DEL REFERENTE (con soprannome + icona del suo colore) --- */}
+              <section
+                className="space-y-4 pt-6"
+                style={{ borderTop: '0.5px solid var(--separator)' }}
+              >
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]"
+                    style={{
+                      backgroundColor: `${profile?.color || '#34C759'}22`,
+                      color: profile?.color || '#34C759',
+                    }}
+                  >
+                    <LayoutDashboard className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="text-[19px] font-bold tracking-tight truncate">
+                      {profile?.display_name || 'Il tuo andamento'}
+                    </h2>
+                    <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+                      Il tuo andamento personale sui locali assegnati
+                    </p>
+                  </div>
                 </div>
 
                 {/* Assigned Venues Info Pill */}
@@ -1069,9 +1260,9 @@ export function ReferentWorkspace({
                           boxShadow: 'var(--shadow-card)',
                         }}
                       >
-                        <h2 className="mb-3 text-[14px] font-semibold">
+                        <h3 className="mb-3 text-[14px] font-semibold">
                           Trend personale (solo i tuoi locali)
-                        </h2>
+                        </h3>
                         <div className="h-[200px] w-full">
                           <ResponsiveContainer width="100%" height="100%">
                             <BarChart data={myPersonalChartData} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
@@ -1104,17 +1295,31 @@ export function ReferentWorkspace({
                 )}
               </section>
 
-              {/* --- SEZIONE SOTTO: NUMERI REVERSE --- */}
+              {/* --- 3. SEZIONE REVERSE (con logo S viola acceso) --- */}
               <section
                 className="space-y-4 pt-6"
                 style={{ borderTop: '0.5px solid var(--separator)' }}
               >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                  <div>
-                    <h2 className="text-[19px] font-bold tracking-tight">Numeri Reverse</h2>
-                    <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                      Andamento trasparente di tutto lo staff Reverse serata per serata
-                    </p>
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]"
+                      style={{
+                        backgroundColor: 'rgba(191, 90, 242, 0.16)',
+                      }}
+                    >
+                      <img
+                        src={`${import.meta.env.BASE_URL}logos/reverse-s.png`}
+                        alt="Reverse"
+                        className="h-6 w-6 object-contain"
+                      />
+                    </span>
+                    <div>
+                      <h2 className="text-[19px] font-bold tracking-tight">Reverse</h2>
+                      <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+                        Andamento trasparente di tutto lo staff Reverse serata per serata
+                      </p>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -1302,175 +1507,6 @@ export function ReferentWorkspace({
                             <div className="text-[16px] font-bold" style={{ color: 'var(--accent)' }}>
                               {formatInt(ev.reverse_total_people)}
                             </div>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* --- SEZIONE CLASSIFICA REFERENTI (integrata in Dashboard) --- */}
-              <section
-                className="space-y-4 pt-6"
-                style={{ borderTop: '0.5px solid var(--separator)' }}
-              >
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                  <div>
-                    <h2 className="text-[19px] font-bold tracking-tight flex items-center gap-2">
-                      <Trophy className="h-5 w-5" style={{ color: '#FF9500' }} aria-hidden="true" />
-                      Classifica Referenti
-                    </h2>
-                    <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                      Confronto diretto tra tutti i referenti Reverse
-                    </p>
-                  </div>
-
-                  <SegmentedControl
-                    size="sm"
-                    value={rankingMode}
-                    onChange={setRankingMode}
-                    options={[
-                      { value: 'average', label: 'Media / Serata' },
-                      { value: 'total', label: 'Totale' },
-                      { value: 'event', label: 'Serata' },
-                    ]}
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div
-                    className="inline-flex items-center gap-1 rounded-[10px] p-1"
-                    style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
-                  >
-                    {(
-                      [
-                        { id: 'people', label: 'Persone' },
-                        { id: 'presales', label: 'Prevendite' },
-                        { id: 'tables', label: 'Tavoli' },
-                      ] as const
-                    ).map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setRankingMetric(m.id)}
-                        className="rounded-[8px] px-3 py-1.5 text-[12px] font-semibold cursor-pointer apple-press"
-                        style={{
-                          backgroundColor: rankingMetric === m.id ? 'var(--bg-surface)' : 'transparent',
-                          color: rankingMetric === m.id ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-                          boxShadow: rankingMetric === m.id ? 'var(--shadow-card)' : 'none',
-                        }}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {rankingMode === 'event' && (
-                    <select
-                      aria-label="Seleziona serata"
-                      value={effectiveRankingEventId}
-                      onChange={(e) => setRankingEventId(e.target.value)}
-                      className="rounded-[10px] px-3 py-2 text-[16px] md:text-[13px] font-medium outline-none"
-                      style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        color: 'var(--ink-primary)',
-                        boxShadow: 'var(--shadow-card)',
-                      }}
-                    >
-                      {reverseEvents.map((ev) => (
-                        <option key={ev.id} value={ev.id}>
-                          {formatDateDayMonth(ev.event_date)} · {ev.title} ({ev.venue_name})
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-
-                {rankingMode === 'average' && (
-                  <p className="text-[12px]" style={{ color: 'var(--ink-tertiary)' }}>
-                    La media di ciascun referente è calcolata solo sulle serate dei locali in cui
-                    lavora.
-                  </p>
-                )}
-
-                <div className="space-y-2.5">
-                  {leaderboardRows.map((row, idx) => {
-                    const pos = idx + 1;
-                    const rankBadge = RANK_BADGES[pos];
-                    const medalColor =
-                      pos === 1
-                        ? '#FF9500'
-                        : pos === 2
-                          ? '#8E8E93'
-                          : pos === 3
-                            ? '#B87333'
-                            : 'var(--ink-tertiary)';
-
-                    return (
-                      <div
-                        key={row.peer.id}
-                        className="rounded-[15px] p-4 flex items-center justify-between gap-3"
-                        style={{
-                          backgroundColor: 'var(--bg-surface)',
-                          boxShadow: 'var(--shadow-card)',
-                          border: row.peer.is_me ? '1.5px solid var(--accent)' : 'none',
-                        }}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className="w-7 text-center text-[16px] font-bold tabular-nums shrink-0"
-                            style={{ color: medalColor }}
-                          >
-                            #{pos}
-                          </span>
-                          <ReferentAvatar
-                            name={row.peer.display_name}
-                            color={row.peer.color}
-                            avatarUrl={row.peer.avatar_url}
-                          />
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[15px] font-semibold truncate">
-                                {row.peer.display_name}
-                              </span>
-                              {rankBadge && (
-                                <span
-                                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold"
-                                  style={{
-                                    backgroundColor: rankBadge.bg,
-                                    color: rankBadge.color,
-                                  }}
-                                >
-                                  <span aria-hidden="true">{rankBadge.emoji}</span>
-                                  {rankBadge.label}
-                                </span>
-                              )}
-                              {row.peer.is_me && (
-                                <span
-                                  className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                                  style={{
-                                    backgroundColor: 'var(--accent-subtle)',
-                                    color: 'var(--accent)',
-                                  }}
-                                >
-                                  Tu
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
-                              {formatInt(row.presales)} preve · {formatInt(row.tables)} tavoli
-                              {rankingMode === 'average' && ` · ${row.nights} serate`}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="text-right tabular-nums shrink-0">
-                          <div className="text-[10px]" style={{ color: 'var(--ink-tertiary)' }}>
-                            {rankingMode === 'average' ? 'Media' : 'Totale'}
-                          </div>
-                          <div className="text-[20px] font-bold" style={{ color: 'var(--accent)' }}>
-                            {row.score}
                           </div>
                         </div>
                       </div>

@@ -157,9 +157,9 @@ BEGIN
       'event_date', e.event_date,
       'mode', e.mode,
       'lista_cost', e.lista_cost,
-      'presale_commission', e.presale_commission,
-      'notes', COALESCE(e.notes, ''),
-      'is_closed', e.is_closed,
+      'presale_commission', 1,
+      'notes', '',
+      'is_closed', false,
       'ticketsms_event_id', e.ticketsms_event_id
     ) ORDER BY e.event_date DESC, e.created_at DESC
   ), '[]'::jsonb)

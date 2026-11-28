@@ -1,7 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const ALLOWED_ORIGINS = new Set([
-  'https://dqrkrebellion.github.io',
+  'https://lorenzo-biondi-06.github.io',
   'http://localhost:5173',
   'http://localhost:4173',
   'http://127.0.0.1:5173',
@@ -9,7 +9,7 @@ const ALLOWED_ORIGINS = new Set([
 
 function corsHeaders(origin: string | null) {
   const allowed =
-    origin && ALLOWED_ORIGINS.has(origin) ? origin : 'https://dqrkrebellion.github.io';
+    origin && ALLOWED_ORIGINS.has(origin) ? origin : 'https://lorenzo-biondi-06.github.io';
   return {
     'Access-Control-Allow-Origin': allowed,
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',

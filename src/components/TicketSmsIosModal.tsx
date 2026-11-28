@@ -270,7 +270,7 @@ export function TicketSmsIosModal({
                   <strong style={{ color: 'var(--ink-primary)' }}>Mostra notifica</strong> (con{' '}
                   <em>Risultato di JavaScript</em>) e, se vuoi tornare subito in app,{' '}
                   <strong style={{ color: 'var(--ink-primary)' }}>Apri URL</strong> →{' '}
-                  <code className="text-[11px]">https://dqrkrebellion.github.io/lollo-ciccio/</code>.
+                  <code className="text-[11px]">https://lorenzo-biondi-06.github.io/lollo-ciccio/</code>.
                 </li>
               </ol>
             </div>

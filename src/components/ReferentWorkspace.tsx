@@ -71,8 +71,9 @@ const RANK_BADGES: Record<number, { label: string; emoji: string; bg: string; co
   1: { label: 'GOAT', emoji: '🐐', bg: 'rgba(255, 149, 0, 0.16)', color: '#FF9500' },
   2: { label: 'Bomber', emoji: '💣', bg: 'rgba(88, 86, 214, 0.16)', color: '#5856D6' },
   3: { label: 'Cavallo', emoji: '🐎', bg: 'rgba(184, 115, 51, 0.16)', color: '#B87333' },
-  4: { label: 'Tonno', emoji: '🐟', bg: 'rgba(0, 199, 190, 0.16)', color: '#00A39B' },
-  5: { label: 'Pollo', emoji: '🐔', bg: 'rgba(255, 59, 48, 0.14)', color: '#FF3B30' },
+  4: { label: 'Toro', emoji: '🐂', bg: 'rgba(255, 69, 58, 0.16)', color: '#FF453A' },
+  5: { label: 'Tonno', emoji: '🐟', bg: 'rgba(0, 199, 190, 0.16)', color: '#00A39B' },
+  6: { label: 'Pollo', emoji: '🐔', bg: 'rgba(255, 59, 48, 0.14)', color: '#FF3B30' },
 };
 
 const MANAGER_AVATAR_COLORS = [
@@ -296,15 +297,24 @@ export function ReferentWorkspace({
       tables += ev.myTables;
       tablePx += ev.myTablePx;
     }
+    const recent10 = myEligibleEvents.slice(0, 10);
+    let recentPeople = 0;
+    let recentPresales = 0;
+    for (const ev of recent10) {
+      recentPeople += ev.myPeople;
+      recentPresales += ev.myPresales;
+    }
     const nights = myEligibleEvents.length;
+    const avgNights = recent10.length;
     return {
       nights,
+      avgNights,
       people,
       presales,
       tables,
       tablePx,
-      avgPeople: nights > 0 ? Math.round((people / nights) * 10) / 10 : 0,
-      avgPresales: nights > 0 ? Math.round((presales / nights) * 10) / 10 : 0,
+      avgPeople: avgNights > 0 ? Math.round((recentPeople / avgNights) * 10) / 10 : 0,
+      avgPresales: avgNights > 0 ? Math.round((recentPresales / avgNights) * 10) / 10 : 0,
     };
   }, [myEligibleEvents]);
 
@@ -1298,7 +1308,7 @@ export function ReferentWorkspace({
                         {
                           label: 'Media persone / serata',
                           value: String(myPersonalKpis.avgPeople),
-                          sub: `Su ${myPersonalKpis.nights} serate dei tuoi locali`,
+                          sub: `Ultime ${myPersonalKpis.avgNights} serate dei tuoi locali`,
                           accent: true,
                         },
                         {

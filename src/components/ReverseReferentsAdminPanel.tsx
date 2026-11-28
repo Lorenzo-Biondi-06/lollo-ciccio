@@ -27,6 +27,7 @@ import {
 import { toast } from 'sonner';
 import { AppleModal, AppleSwitch, SegmentedControl } from './ui/AppleControls';
 import { ReferentAvatar } from './ui/ReferentAvatar';
+import { LinkifiedText } from './LinkifiedText';
 import { compressAvatarFile } from '../lib/avatar';
 import { formatDateDayMonth } from '../lib/format';
 import type { useReverseReferentsAdmin } from '../hooks/useReverseReferentsAdmin';
@@ -500,7 +501,7 @@ export function ReverseReferentsAdminPanel({
                             className="mt-1 whitespace-pre-wrap text-[13px]"
                             style={{ color: 'var(--ink-secondary)' }}
                           >
-                            {task.description}
+                            <LinkifiedText text={task.description} />
                           </p>
                         )}
                       </div>
@@ -745,7 +746,7 @@ export function ReverseReferentsAdminPanel({
                             className="mt-1 whitespace-pre-wrap text-[13px]"
                             style={{ color: 'var(--ink-secondary)' }}
                           >
-                            {task.description}
+                            <LinkifiedText text={task.description} />
                           </p>
                         )}
                         {task.referent_notes && (

@@ -47,6 +47,7 @@ import { StaffEventDetail } from './StaffEventDetail';
 import { CashCollectionView } from './CashCollectionView';
 import { TicketSmsIosModal } from './TicketSmsIosModal';
 import { useReferentPortal } from '../hooks/useReferentPortal';
+import { LinkifiedText } from './LinkifiedText';
 import { compressAvatarFile } from '../lib/avatar';
 import { isEventActive, splitActiveAndPastEvents } from '../lib/events';
 import { formatDateDayMonth, formatEur, formatInt } from '../lib/format';
@@ -297,7 +298,9 @@ export function ReferentWorkspace({
       tables += ev.myTables;
       tablePx += ev.myTablePx;
     }
-    const recent10 = myEligibleEvents.slice(0, 10);
+    const recent10 = myEligibleEvents
+      .filter((ev) => !isEventActive({ event_date: ev.event_date }))
+      .slice(0, 10);
     let recentPeople = 0;
     let recentPresales = 0;
     for (const ev of recent10) {
@@ -408,10 +411,14 @@ export function ReferentWorkspace({
           };
         }
 
-        // Eligible nights for this peer based on THEIR assigned venues (last 10 events for average)!
+        // Eligible nights for this peer based on THEIR assigned venues (last 10 past events for average)!
         const eligibleEventIds = new Set(
           reverseEvents
-            .filter((ev) => !hasPeerVenues || Boolean(ev.venue_id && peerVenues.has(ev.venue_id)))
+            .filter(
+              (ev) =>
+                !isEventActive({ event_date: ev.event_date }) &&
+                (!hasPeerVenues || Boolean(ev.venue_id && peerVenues.has(ev.venue_id)))
+            )
             .slice(0, 10)
             .map((ev) => ev.id)
         );
@@ -501,7 +508,11 @@ export function ReferentWorkspace({
           const hasPeerVenues = peerVenues.size > 0;
           const eligibleEventIds = new Set(
             reverseEvents
-              .filter((ev) => !hasPeerVenues || Boolean(ev.venue_id && peerVenues.has(ev.venue_id)))
+              .filter(
+                (ev) =>
+                  !isEventActive({ event_date: ev.event_date }) &&
+                  (!hasPeerVenues || Boolean(ev.venue_id && peerVenues.has(ev.venue_id)))
+              )
               .slice(0, 10)
               .map((ev) => ev.id)
           );
@@ -1146,8 +1157,8 @@ export function ReferentWorkspace({
 
                 {rankingMode === 'average' && (
                   <p className="text-[12px]" style={{ color: 'var(--ink-tertiary)' }}>
-                    La media di ciascun referente è calcolata sugli ultimi 10 eventi dei locali in
-                    cui lavora.
+                    La media di ciascun referente è calcolata sugli ultimi 10 eventi passati dei
+                    locali in cui lavora.
                   </p>
                 )}
 
@@ -2279,7 +2290,7 @@ export function ReferentWorkspace({
                               className="mt-1.5 whitespace-pre-wrap text-[13px] leading-relaxed"
                               style={{ color: 'var(--ink-secondary)' }}
                             >
-                              {task.description}
+                              <LinkifiedText text={task.description} />
                             </p>
                           )}
                         </div>

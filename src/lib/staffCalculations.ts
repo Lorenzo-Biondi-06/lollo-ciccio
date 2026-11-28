@@ -2,6 +2,7 @@ import { round2 } from './calculations';
 import type {
   ComputedStaffPresale,
   ComputedStaffTable,
+  ComputedStaffTableSplit,
   StaffCommissionPlan,
   StaffEventPresale,
   StaffEventSummary,
@@ -150,10 +151,9 @@ export function computeStaffEventSummary(
     return { key: `n:${promoterName.trim().toLowerCase() || 'altro'}`, member: null };
   };
 
-  // 1. Pre-aggregate table credits per sub-PR so multiple tables sum together for tiers!
+  // 1. Pre-aggregate table credits per sub-PR (supports both single-PR and shared collaborator tables!)
   const tableCreditByMember = new Map<string, { totalCredit: number; count: number }>();
   const rawTableInfo = rawTables.map((row) => {
-    const { key, member } = resolveMemberAndKey(row.staff_member_id, row.promoter_name);
     const p1 = Number(row.payers_count) || 0;
     const pr1 = Number(row.price) || 0;
     const p2 = Number(row.surcharge_payers_count) || 0;
@@ -167,44 +167,193 @@ export function computeStaffEventSummary(
     const paidCash = Number(row.paid_cash) || 0;
     const mancanti = round2(scaricoApplied - paidCash);
 
-    const prev = tableCreditByMember.get(key) || { totalCredit: 0, count: 0 };
-    prev.totalCredit = round2(prev.totalCredit + credito);
-    prev.count += 1;
-    tableCreditByMember.set(key, prev);
+    const collabs = Array.isArray(row.collaborators) ? row.collaborators : [];
+    const isShared = collabs.length >= 2;
 
-    return { row, key, member, px, credito, scaricoBase, scaricoApplied, mancanti };
+    if (!isShared) {
+      const { key, member } = resolveMemberAndKey(row.staff_member_id, row.promoter_name);
+      const prev = tableCreditByMember.get(key) || { totalCredit: 0, count: 0 };
+      prev.totalCredit = round2(prev.totalCredit + credito);
+      prev.count += 1;
+      tableCreditByMember.set(key, prev);
+
+      return {
+        row,
+        key,
+        member,
+        px,
+        credito,
+        scaricoBase,
+        scaricoApplied,
+        paidCash,
+        mancanti,
+        isShared: false,
+        rawSplits: [
+          {
+            collabIndex: -1,
+            key,
+            member,
+            promoterName: member?.nickname || member?.full_name || row.promoter_name,
+            sharePercent: 100,
+            px,
+            credito,
+            scaricoApplied,
+            paidCash,
+            mancanti,
+            isBustaPaid: Boolean(row.is_busta_paid),
+            bustaOverride:
+              row.busta_override !== null && row.busta_override !== undefined
+                ? Number(row.busta_override)
+                : null,
+          },
+        ],
+      };
+    }
+
+    // Shared multi-PR table: compute exact normalized shares per collaborator
+    const rawPctSum = collabs.reduce(
+      (sum, c) => sum + (Number.isFinite(Number(c.share_percent)) ? Math.max(0, Number(c.share_percent)) : 0),
+      0
+    );
+    const fallbackPct = 100 / collabs.length;
+
+    let accCredito = 0;
+    let accScarico = 0;
+    let accPaidCash = 0;
+
+    const rawSplits = collabs.map((c, idx) => {
+      const { key, member } = resolveMemberAndKey(c.staff_member_id, c.promoter_name);
+      const isLast = idx === collabs.length - 1;
+      const pct = rawPctSum > 0 ? (Math.max(0, Number(c.share_percent) || 0) / rawPctSum) * 100 : fallbackPct;
+      const ratio = pct / 100;
+
+      const hasExplicitCredito =
+        c.share_credito !== null && c.share_credito !== undefined && Number.isFinite(Number(c.share_credito));
+      const splitCredito = hasExplicitCredito
+        ? round2(Number(c.share_credito))
+        : isLast
+          ? round2(credito - accCredito)
+          : round2(credito * ratio);
+      accCredito = round2(accCredito + splitCredito);
+
+      const effectiveRatio = credito > 0 ? splitCredito / credito : ratio;
+      const hasExplicitPx =
+        c.share_px !== null && c.share_px !== undefined && Number.isFinite(Number(c.share_px));
+      const splitPx = hasExplicitPx
+        ? Math.round(Number(c.share_px) * 10) / 10
+        : Math.round(px * effectiveRatio * 10) / 10;
+
+      const splitScarico = isLast
+        ? round2(scaricoApplied - accScarico)
+        : round2(scaricoApplied * effectiveRatio);
+      accScarico = round2(accScarico + splitScarico);
+
+      const splitPaidCash = isLast
+        ? round2(paidCash - accPaidCash)
+        : round2(paidCash * effectiveRatio);
+      accPaidCash = round2(accPaidCash + splitPaidCash);
+
+      const splitMancanti = round2(splitScarico - splitPaidCash);
+
+      const prev = tableCreditByMember.get(key) || { totalCredit: 0, count: 0 };
+      prev.totalCredit = round2(prev.totalCredit + splitCredito);
+      prev.count += 1;
+      tableCreditByMember.set(key, prev);
+
+      return {
+        collabIndex: idx,
+        key,
+        member,
+        promoterName: member?.nickname || member?.full_name || c.promoter_name,
+        sharePercent: Math.round(effectiveRatio * 1000) / 10,
+        px: splitPx,
+        credito: splitCredito,
+        scaricoApplied: splitScarico,
+        paidCash: splitPaidCash,
+        mancanti: splitMancanti,
+        isBustaPaid: c.is_busta_paid !== undefined ? Boolean(c.is_busta_paid) : Boolean(row.is_busta_paid),
+        bustaOverride:
+          c.busta_override !== null && c.busta_override !== undefined
+            ? Number(c.busta_override)
+            : null,
+      };
+    });
+
+    const primary = rawSplits[0];
+    return {
+      row,
+      key: primary.key,
+      member: primary.member,
+      px,
+      credito,
+      scaricoBase,
+      scaricoApplied,
+      paidCash,
+      mancanti,
+      isShared: true,
+      rawSplits,
+    };
   });
 
-  // 2. Compute Tables with combined-credit tier lookup
+  // 2. Compute Tables with combined-credit tier lookup per collaborator
   const computedTables: ComputedStaffTable[] = rawTableInfo.map((info) => {
-    const rules = resolveMemberRules(info.member, plansById, group);
-    const agg = tableCreditByMember.get(info.key) || {
-      totalCredit: info.credito,
-      count: 1,
-    };
-    const tierBase = sumTablesPerPr ? agg.totalCredit : info.credito;
-    const { rate } = evaluateTierRate(tierBase, rules.tableTiers);
-    const bustaAuto = round2(info.credito * rate);
-    const isOverridden =
-      info.row.busta_override !== null && info.row.busta_override !== undefined;
-    const bustaFinal = isOverridden ? round2(Number(info.row.busta_override)) : bustaAuto;
+    const splits: ComputedStaffTableSplit[] = info.rawSplits.map((sp) => {
+      const rules = resolveMemberRules(sp.member, plansById, group);
+      const agg = tableCreditByMember.get(sp.key) || {
+        totalCredit: sp.credito,
+        count: 1,
+      };
+      const tierBase = sumTablesPerPr ? agg.totalCredit : sp.credito;
+      const { rate } = evaluateTierRate(tierBase, rules.tableTiers);
+      const bustaAuto = round2(sp.credito * rate);
+      const isOverridden = sp.bustaOverride !== null;
+      const bustaFinal = isOverridden ? round2(sp.bustaOverride as number) : bustaAuto;
+
+      return {
+        collabIndex: sp.collabIndex,
+        memberKey: sp.key,
+        member: sp.member,
+        promoterName: sp.promoterName,
+        planName: rules.planName,
+        sharePercent: sp.sharePercent,
+        px: sp.px,
+        credito: sp.credito,
+        scaricoApplied: sp.scaricoApplied,
+        paidCash: sp.paidCash,
+        mancanti: sp.mancanti,
+        combinedMemberCredit: agg.totalCredit,
+        combinedMemberTablesCount: agg.count,
+        rateApplied: rate,
+        bustaAuto,
+        bustaFinal,
+        isOverridden,
+        isBustaPaid: sp.isBustaPaid,
+      };
+    });
+
+    const primarySplit = splits[0];
+    const bustaAutoSum = round2(splits.reduce((s, sp) => s + sp.bustaAuto, 0));
+    const bustaFinalSum = round2(splits.reduce((s, sp) => s + sp.bustaFinal, 0));
+    const anyOverridden = splits.some((sp) => sp.isOverridden);
 
     return {
       row: info.row,
-      memberKey: info.key,
-      member: info.member,
-      planName: rules.planName,
+      memberKey: primarySplit.memberKey,
+      member: primarySplit.member,
+      planName: info.isShared ? `${splits.length} PR` : primarySplit.planName,
       px: info.px,
       credito: info.credito,
       scaricoBase: info.scaricoBase,
       scaricoApplied: info.scaricoApplied,
       mancanti: info.mancanti,
-      combinedMemberCredit: agg.totalCredit,
-      combinedMemberTablesCount: agg.count,
-      rateApplied: rate,
-      bustaAuto,
-      bustaFinal,
-      isOverridden,
+      combinedMemberCredit: primarySplit.combinedMemberCredit,
+      combinedMemberTablesCount: primarySplit.combinedMemberTablesCount,
+      rateApplied: primarySplit.rateApplied,
+      bustaAuto: bustaAutoSum,
+      bustaFinal: bustaFinalSum,
+      isOverridden: anyOverridden,
+      isShared: info.isShared,
+      splits,
     };
   });
 
@@ -313,22 +462,24 @@ export function computeStaffEventSummary(
   }
 
   for (const ct of computedTables) {
-    const r = ensureRollup(ct.memberKey, ct.member, ct.row.promoter_name, ct.planName);
-    r.tablesCount += 1;
-    r.pxTables += ct.px;
-    r.tablesCredito = round2(r.tablesCredito + ct.credito);
-    r.tablesScarico = round2(r.tablesScarico + ct.scaricoApplied);
-    r.tablesPaidCash = round2(r.tablesPaidCash + (Number(ct.row.paid_cash) || 0));
-    r.tablesMancanti = round2(r.tablesMancanti + ct.mancanti);
-    r.tablesBusta = round2(r.tablesBusta + ct.bustaFinal);
-    r.tablesRateApplied = Math.max(r.tablesRateApplied, ct.rateApplied);
-    if (ct.row.is_busta_paid) {
-      r.bustaPaidAmount = round2(r.bustaPaidAmount + ct.bustaFinal);
-    } else if (ct.bustaFinal > 0) {
-      r.bustaUnpaidAmount = round2(r.bustaUnpaidAmount + ct.bustaFinal);
-      r.allBustaPaid = false;
+    for (const sp of ct.splits) {
+      const r = ensureRollup(sp.memberKey, sp.member, sp.promoterName, sp.planName);
+      r.tablesCount += 1;
+      r.pxTables = Math.round((r.pxTables + sp.px) * 10) / 10;
+      r.tablesCredito = round2(r.tablesCredito + sp.credito);
+      r.tablesScarico = round2(r.tablesScarico + sp.scaricoApplied);
+      r.tablesPaidCash = round2(r.tablesPaidCash + sp.paidCash);
+      r.tablesMancanti = round2(r.tablesMancanti + sp.mancanti);
+      r.tablesBusta = round2(r.tablesBusta + sp.bustaFinal);
+      r.tablesRateApplied = Math.max(r.tablesRateApplied, sp.rateApplied);
+      if (sp.isBustaPaid) {
+        r.bustaPaidAmount = round2(r.bustaPaidAmount + sp.bustaFinal);
+      } else if (sp.bustaFinal > 0) {
+        r.bustaUnpaidAmount = round2(r.bustaUnpaidAmount + sp.bustaFinal);
+        r.allBustaPaid = false;
+      }
+      r.tableRows.push(ct);
     }
-    r.tableRows.push(ct);
   }
 
   const membersRollup = Array.from(rollupMap.values())
@@ -369,7 +520,11 @@ export function computeStaffEventSummary(
   const totalBusta = round2(totalBustaPresales + totalBustaTables);
   const totalBustaPaid = round2(
     computedPresales.reduce((acc, p) => acc + (p.row.is_busta_paid ? p.bustaFinal : 0), 0) +
-      computedTables.reduce((acc, t) => acc + (t.row.is_busta_paid ? t.bustaFinal : 0), 0)
+      computedTables.reduce(
+        (acc, t) =>
+          acc + t.splits.reduce((sAcc, sp) => sAcc + (sp.isBustaPaid ? sp.bustaFinal : 0), 0),
+        0
+      )
   );
   const totalBustaUnpaid = round2(Math.max(0, totalBusta - totalBustaPaid));
 

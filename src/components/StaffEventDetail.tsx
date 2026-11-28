@@ -14,6 +14,7 @@ import {
   Share2,
   Trash2,
   Undo2,
+  Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -25,6 +26,7 @@ import {
   SegmentedControl,
 } from './ui/AppleControls';
 import { StaffMemberPicker, StaffMemberPickerButton } from './ui/StaffMemberPicker';
+import { TableCollaboratorsModal } from './TableCollaboratorsModal';
 import { parseStaffTicketSmsReport } from '../lib/staffCalculations';
 import { isEventActive } from '../lib/events';
 import { formatDateFull, formatEur, formatInt, formatPercent } from '../lib/format';
@@ -199,7 +201,12 @@ export function StaffEventDetail({
     )
   );
   const [expandedTableCards, setExpandedTableCards] = useState<Record<string, boolean>>({});
+  const [collabTableId, setCollabTableId] = useState<string | null>(null);
   const modalTblNameRef = useRef<HTMLInputElement>(null);
+  const collabTable = useMemo(
+    () => staffSummary.tables.find((t) => t.row.id === collabTableId) || null,
+    [staffSummary.tables, collabTableId]
+  );
 
   const prioritizedMemberIds = useMemo(
     () =>
@@ -1166,21 +1173,54 @@ export function StaffEventDetail({
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <StaffMemberPickerButton
-                            members={members}
-                            selectedMemberId={ct.row.staff_member_id}
-                            fallbackName={ct.member?.nickname || ct.row.promoter_name}
-                            prioritizedIds={prioritizedMemberIds}
-                            usageScores={memberUsageScore}
-                            subtitle={`Tavolo “${ct.row.table_name}”`}
-                            onQuickCreate={onQuickCreateMember}
-                            onSelect={(m) =>
-                              onUpdateTable(ct.row.id, {
-                                staff_member_id: m.id,
-                                promoter_name: m.nickname || m.full_name,
-                              })
-                            }
-                          />
+                          {ct.isShared ? (
+                            <button
+                              type="button"
+                              onClick={() => setCollabTableId(ct.row.id)}
+                              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-semibold apple-press cursor-pointer"
+                              style={{
+                                backgroundColor: 'var(--status-indigo-bg)',
+                                color: 'var(--status-indigo)',
+                              }}
+                              title="Modifica collaboratori e quote tavolo"
+                            >
+                              <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span className="truncate max-w-[180px]">
+                                {ct.splits.map((s) => s.promoterName).join(' + ')}
+                              </span>
+                            </button>
+                          ) : (
+                            <>
+                              <StaffMemberPickerButton
+                                members={members}
+                                selectedMemberId={ct.row.staff_member_id}
+                                fallbackName={ct.member?.nickname || ct.row.promoter_name}
+                                prioritizedIds={prioritizedMemberIds}
+                                usageScores={memberUsageScore}
+                                subtitle={`Tavolo “${ct.row.table_name}”`}
+                                onQuickCreate={onQuickCreateMember}
+                                onSelect={(m) =>
+                                  onUpdateTable(ct.row.id, {
+                                    staff_member_id: m.id,
+                                    promoter_name: m.nickname || m.full_name,
+                                  })
+                                }
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setCollabTableId(ct.row.id)}
+                                aria-label="Aggiungi collaboratori al tavolo"
+                                title="Condividi tavolo con più PR"
+                                className="flex h-7 w-7 items-center justify-center rounded-full apple-press cursor-pointer opacity-60 hover:opacity-100 transition-opacity"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface-secondary)',
+                                  color: 'var(--ink-secondary)',
+                                }}
+                              >
+                                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </>
+                          )}
                           <StaffScaricoPill
                             status={ct.row.scarico_status}
                             onClick={() =>
@@ -1435,21 +1475,58 @@ export function StaffEventDetail({
                     return (
                       <tr key={ct.row.id} className="group hover:bg-[var(--bg-hover)]">
                         <td className="py-2 pl-4 pr-2">
-                          <StaffMemberPickerButton
-                            members={members}
-                            selectedMemberId={ct.row.staff_member_id}
-                            fallbackName={ct.member?.nickname || ct.row.promoter_name}
-                            prioritizedIds={prioritizedMemberIds}
-                            usageScores={memberUsageScore}
-                            subtitle={`Tavolo “${ct.row.table_name}”`}
-                            onQuickCreate={onQuickCreateMember}
-                            onSelect={(m) =>
-                              onUpdateTable(ct.row.id, {
-                                staff_member_id: m.id,
-                                promoter_name: m.nickname || m.full_name,
-                              })
-                            }
-                          />
+                          <div className="flex items-center gap-1.5">
+                            {ct.isShared ? (
+                              <button
+                                type="button"
+                                onClick={() => setCollabTableId(ct.row.id)}
+                                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-semibold apple-press cursor-pointer max-w-[200px]"
+                                style={{
+                                  backgroundColor: 'var(--status-indigo-bg)',
+                                  color: 'var(--status-indigo)',
+                                }}
+                                title={ct.splits
+                                  .map((s) => `${s.promoterName}: ${formatEur(s.credito, true)} (${Math.round(s.sharePercent)}%)`)
+                                  .join(' · ')}
+                              >
+                                <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span className="truncate">
+                                  {ct.splits.map((s) => s.promoterName).join(' + ')}
+                                </span>
+                              </button>
+                            ) : (
+                              <>
+                                <StaffMemberPickerButton
+                                  members={members}
+                                  selectedMemberId={ct.row.staff_member_id}
+                                  fallbackName={ct.member?.nickname || ct.row.promoter_name}
+                                  prioritizedIds={prioritizedMemberIds}
+                                  usageScores={memberUsageScore}
+                                  subtitle={`Tavolo “${ct.row.table_name}”`}
+                                  onQuickCreate={onQuickCreateMember}
+                                  onSelect={(m) =>
+                                    onUpdateTable(ct.row.id, {
+                                      staff_member_id: m.id,
+                                      promoter_name: m.nickname || m.full_name,
+                                    })
+                                  }
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setCollabTableId(ct.row.id)}
+                                  aria-label="Aggiungi collaboratori al tavolo"
+                                  title="Condividi tavolo con più PR"
+                                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full apple-press cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                                  style={{
+                                    backgroundColor: 'var(--bg-surface-secondary)',
+                                    color: 'var(--ink-secondary)',
+                                  }}
+                                >
+                                  <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </td>
                         <td className="py-2 px-2">
                           <input
@@ -2040,6 +2117,17 @@ export function StaffEventDetail({
           </div>
         </form>
       </AppleModal>
+
+      <TableCollaboratorsModal
+        open={Boolean(collabTable)}
+        table={collabTable}
+        members={members}
+        prioritizedIds={prioritizedMemberIds}
+        usageScores={memberUsageScore}
+        onQuickCreateMember={onQuickCreateMember}
+        onClose={() => setCollabTableId(null)}
+        onSave={onUpdateTable}
+      />
     </div>
   );
 }

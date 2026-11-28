@@ -56,6 +56,16 @@ export interface StaffEventPresale {
   sort_order: number;
 }
 
+export interface StaffTableCollaborator {
+  staff_member_id: string | null;
+  promoter_name: string;
+  share_percent: number; // 0..100 (e.g. 50 for 50/50 split)
+  share_credito?: number | null; // explicit € share override (if set, overrides share_percent for €)
+  share_px?: number | null; // explicit people share override (if set, overrides share_percent for px)
+  is_busta_paid?: boolean;
+  busta_override?: number | null;
+}
+
 export interface StaffEventTable {
   id: string;
   owner_promoter_id: 'lollo' | 'ciccio';
@@ -63,6 +73,7 @@ export interface StaffEventTable {
   event_table_id: string | null; // bidirectional link to public.event_tables(id)
   staff_member_id: string | null;
   promoter_name: string;
+  collaborators?: StaffTableCollaborator[]; // empty = normal single-PR table; 2+ = shared table
   table_name: string;
   payers_count: number;
   price: number;
@@ -110,6 +121,27 @@ export interface ComputedStaffPresale {
   isOverridden: boolean;
 }
 
+export interface ComputedStaffTableSplit {
+  collabIndex: number; // -1 for single-PR table
+  memberKey: string;
+  member: StaffMember | null;
+  promoterName: string;
+  planName: string;
+  sharePercent: number;
+  px: number;
+  credito: number;
+  scaricoApplied: number;
+  paidCash: number;
+  mancanti: number;
+  combinedMemberCredit: number;
+  combinedMemberTablesCount: number;
+  rateApplied: number;
+  bustaAuto: number;
+  bustaFinal: number;
+  isOverridden: boolean;
+  isBustaPaid: boolean;
+}
+
 export interface ComputedStaffTable {
   row: StaffEventTable;
   memberKey: string;
@@ -126,6 +158,8 @@ export interface ComputedStaffTable {
   bustaAuto: number;
   bustaFinal: number;
   isOverridden: boolean;
+  isShared: boolean;
+  splits: ComputedStaffTableSplit[];
 }
 
 export interface StaffMemberEventRollup {

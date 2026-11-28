@@ -20,6 +20,7 @@ import type {
   StaffGroup,
   StaffMember,
   StaffMemberEventRollup,
+  StaffTableCollaborator,
   StaffTier,
 } from '../types/staff';
 
@@ -59,6 +60,28 @@ function normalizeAllocations(raw: unknown): StaffCashAllocation[] {
       })
     )
     .filter((x) => x.id && Math.abs(x.delta) > 0.001);
+}
+
+function normalizeCollaborators(raw: unknown): StaffTableCollaborator[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+    .map((x) => ({
+      staff_member_id: x.staff_member_id ? String(x.staff_member_id) : null,
+      promoter_name: String(x.promoter_name ?? ''),
+      share_percent: toNum(x.share_percent, 0),
+      share_credito:
+        x.share_credito !== null && x.share_credito !== undefined
+          ? toNum(x.share_credito)
+          : null,
+      share_px:
+        x.share_px !== null && x.share_px !== undefined ? toNum(x.share_px) : null,
+      is_busta_paid: x.is_busta_paid !== undefined ? Boolean(x.is_busta_paid) : undefined,
+      busta_override:
+        x.busta_override !== null && x.busta_override !== undefined
+          ? toNum(x.busta_override)
+          : null,
+    }));
 }
 
 export function useStaffData(
@@ -275,6 +298,7 @@ export function useStaffData(
             event_table_id: t.event_table_id ? String(t.event_table_id) : null,
             staff_member_id: t.staff_member_id ? String(t.staff_member_id) : null,
             promoter_name: String(t.promoter_name ?? ''),
+            collaborators: normalizeCollaborators(t.collaborators),
             table_name: String(t.table_name ?? ''),
             payers_count: toNum(t.payers_count, 0),
             price: toNum(t.price, 0),
@@ -1323,29 +1347,48 @@ export function useStaffData(
     [ownerPromoterId, applyAllocationsDelta, insertCashTxRaw, deleteCashTxRaw, pushUndo]
   );
 
-  // 1-tap atomic Busta Paid toggle for a sub-PR across both presales + tables
+  // 1-tap atomic Busta Paid toggle for a sub-PR across both presales + tables (supports shared table splits!)
   const toggleMemberBustaPaid = useCallback(
     async (rollup: StaffMemberEventRollup, paid: boolean) => {
       const pReverts = rollup.presaleRows.map((cp) => ({
         id: cp.row.id,
         prev: cp.row.is_busta_paid,
       }));
-      const tReverts = rollup.tableRows.map((ct) => ({
-        id: ct.row.id,
-        prev: ct.row.is_busta_paid,
-      }));
-      if (pReverts.length === 0 && tReverts.length === 0) return;
+      const tOps = rollup.tableRows.map((ct) => {
+        const collabs = Array.isArray(ct.row.collaborators) ? ct.row.collaborators : [];
+        if (collabs.length >= 2) {
+          const nextCollabs = collabs.map((c, idx) => {
+            const matchedSplit = ct.splits[idx];
+            if (matchedSplit && matchedSplit.memberKey === rollup.memberKey) {
+              return { ...c, is_busta_paid: paid };
+            }
+            return c;
+          });
+          const allPaid = nextCollabs.every((c) => Boolean(c.is_busta_paid));
+          return {
+            id: ct.row.id,
+            nextPatch: { collaborators: nextCollabs, is_busta_paid: allPaid } as Partial<StaffEventTable>,
+            prevPatch: { collaborators: collabs, is_busta_paid: ct.row.is_busta_paid } as Partial<StaffEventTable>,
+          };
+        }
+        return {
+          id: ct.row.id,
+          nextPatch: { is_busta_paid: paid } as Partial<StaffEventTable>,
+          prevPatch: { is_busta_paid: ct.row.is_busta_paid } as Partial<StaffEventTable>,
+        };
+      });
+      if (pReverts.length === 0 && tOps.length === 0) return;
 
       const applyForward = async () => {
         await Promise.all([
           ...pReverts.map((x) => updatePresaleRaw(x.id, { is_busta_paid: paid })),
-          ...tReverts.map((x) => updateTableRaw(x.id, { is_busta_paid: paid })),
+          ...tOps.map((x) => updateTableRaw(x.id, x.nextPatch)),
         ]);
       };
       const applyBackward = async () => {
         await Promise.all([
           ...pReverts.map((x) => updatePresaleRaw(x.id, { is_busta_paid: x.prev })),
-          ...tReverts.map((x) => updateTableRaw(x.id, { is_busta_paid: x.prev })),
+          ...tOps.map((x) => updateTableRaw(x.id, x.prevPatch)),
         ]);
       };
 

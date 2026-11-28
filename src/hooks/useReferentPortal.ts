@@ -161,7 +161,9 @@ export function useReferentPortal(
         plans,
         data.my_staff_group
       );
-      const rollup = summary.membersRollup[0];
+      const rollup =
+        summary.membersRollup.find((r) => r.member?.id === data.my_member!.id) ||
+        summary.membersRollup[0];
       if (!rollup) continue;
 
       items.push({

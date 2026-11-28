@@ -183,8 +183,14 @@ Deno.serve(async (req) => {
       crypto.getRandomValues(challengeBytes);
       const challenge = toBase64Url(challengeBytes);
       const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+      const isReferent = String(user.user_metadata?.role || '') === 'referente';
       const promoterId = String(
-        user.user_metadata?.promoter_id || (user.email.startsWith('ciccio') ? 'ciccio' : 'lollo')
+        user.user_metadata?.promoter_id ||
+          (user.email.toLowerCase() === 'ciccio@lollociccio.app'
+            ? 'ciccio'
+            : user.email.toLowerCase() === 'lollo@lollociccio.app'
+              ? 'lollo'
+              : `ref:${user.id}`)
       );
 
       const { error: chErr } = await admin.from('webauthn_challenges').insert({
@@ -204,6 +210,7 @@ Deno.serve(async (req) => {
       const displayName = String(
         user.user_metadata?.display_name || (promoterId === 'ciccio' ? 'Ciccio' : 'Lollo')
       );
+      const brandLabel = isReferent ? 'Reverse' : 'Lollo & Ciccio';
 
       return jsonResponse(
         {
@@ -212,7 +219,7 @@ Deno.serve(async (req) => {
           user: {
             id: toBase64Url(new TextEncoder().encode(user.id)),
             name: user.email,
-            displayName: `${displayName} · Lollo & Ciccio`,
+            displayName: `${displayName} · ${brandLabel}`,
           },
           pubKeyCredParams: [
             { type: 'public-key', alg: -7 },
@@ -301,7 +308,12 @@ Deno.serve(async (req) => {
 
       const counter = new DataView(authData.buffer, authData.byteOffset + 33, 4).getUint32(0, false);
       const promoterId = String(
-        user.user_metadata?.promoter_id || (user.email.startsWith('ciccio') ? 'ciccio' : 'lollo')
+        user.user_metadata?.promoter_id ||
+          (user.email.toLowerCase() === 'ciccio@lollociccio.app'
+            ? 'ciccio'
+            : user.email.toLowerCase() === 'lollo@lollociccio.app'
+              ? 'lollo'
+              : `ref:${user.id}`)
       );
 
       const { data: saved, error: insErr } = await admin
@@ -447,6 +459,22 @@ Deno.serve(async (req) => {
           last_used_at: new Date().toISOString(),
         })
         .eq('id', passkey.id);
+
+      // If this passkey belongs to a Reverse Referent, verify they are still active
+      if (String(passkey.promoter_id || '').startsWith('ref:')) {
+        const { data: refRow } = await admin
+          .from('reverse_referents')
+          .select('is_active')
+          .eq('user_id', passkey.user_id)
+          .maybeSingle();
+        if (!refRow || !refRow.is_active) {
+          return jsonResponse(
+            { error: 'Account referente disattivato. Contatta Lorenzo.' },
+            403,
+            origin
+          );
+        }
+      }
 
       // Mint a real Supabase Auth OTP token_hash for instant zero-password login
       const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({

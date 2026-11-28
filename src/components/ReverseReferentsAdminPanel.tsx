@@ -1,0 +1,1213 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Bot,
+  Check,
+  CheckCircle2,
+  ClipboardCheck,
+  Eye,
+  KeyRound,
+  ListChecks,
+  MapPin,
+  Pencil,
+  Plus,
+  RotateCcw,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import { AppleModal, AppleSwitch, SegmentedControl } from './ui/AppleControls';
+import { formatDateDayMonth } from '../lib/format';
+import type { useReverseReferentsAdmin } from '../hooks/useReverseReferentsAdmin';
+import type { FullEvent, Venue } from '../types';
+import type { StaffMember } from '../types/staff';
+import type {
+  ReverseReferent,
+  ReverseTask,
+  ReverseTaskCategory,
+  ReverseTaskPriority,
+} from '../types/referents';
+
+type AdminSubTab = 'audit' | 'tasks' | 'accounts';
+
+const AVATAR_COLORS = [
+  '#34C759',
+  '#0071E3',
+  '#5856D6',
+  '#FF9500',
+  '#FF2D55',
+  '#AF52DE',
+  '#00C7BE',
+  '#FF3B30',
+];
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'RV';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+const CATEGORY_META: Record<ReverseTaskCategory, { label: string; bg: string; color: string }> = {
+  lista_pr: { label: 'Lista PR', bg: 'rgba(88, 86, 214, 0.14)', color: '#5856D6' },
+  compito: { label: 'Compito', bg: 'var(--accent-subtle)', color: 'var(--accent)' },
+  avviso: { label: 'Avviso', bg: 'var(--status-amber-bg)', color: 'var(--status-amber)' },
+};
+
+const STATUS_META: Record<ReverseTask['status'], { label: string; bg: string; color: string }> = {
+  da_fare: { label: 'Da fare', bg: 'var(--bg-surface-secondary)', color: 'var(--ink-secondary)' },
+  in_corso: { label: 'In corso', bg: 'var(--accent-subtle)', color: 'var(--accent)' },
+  completato: { label: 'Completato', bg: 'var(--status-green-bg)', color: 'var(--status-green)' },
+  respinto: { label: 'Respinto', bg: 'var(--status-red-bg)', color: 'var(--status-red)' },
+};
+
+export function ReverseReferentsAdminPanel({
+  admin,
+  members,
+  venues,
+  events,
+  onPreviewReferent,
+}: {
+  admin: ReturnType<typeof useReverseReferentsAdmin>;
+  members: StaffMember[];
+  venues: Venue[];
+  events: FullEvent[];
+  onPreviewReferent: (referentId: string) => void;
+}) {
+  const [subTab, setSubTab] = useState<AdminSubTab>(() =>
+    admin.pendingAuditCount > 0 ? 'audit' : 'tasks'
+  );
+
+  // Referent Modal State
+  const [refModalOpen, setRefModalOpen] = useState(false);
+  const [editingRef, setEditingRef] = useState<ReverseReferent | null>(null);
+  const [refName, setRefName] = useState('');
+  const [refPin, setRefPin] = useState('');
+  const [refMemberId, setRefMemberId] = useState<string>('');
+  const [refColor, setRefColor] = useState(AVATAR_COLORS[0]);
+  const [refVenueIds, setRefVenueIds] = useState<string[]>([]);
+  const [refAuditRate, setRefAuditRate] = useState(25);
+  const [refActive, setRefActive] = useState(true);
+  const [refSaving, setRefSaving] = useState(false);
+
+  // Task Modal State
+  const [taskModalOpen, setTaskModalOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<ReverseTask | null>(null);
+  const [taskTitle, setTaskTitle] = useState('');
+  const [taskDesc, setTaskDesc] = useState('');
+  const [taskCategory, setTaskCategory] = useState<ReverseTaskCategory>('compito');
+  const [taskPriority, setTaskPriority] = useState<ReverseTaskPriority>('normale');
+  const [taskAssignee, setTaskAssignee] = useState<string>('');
+  const [taskEventId, setTaskEventId] = useState<string>('');
+  const [taskDueDate, setTaskDueDate] = useState<string>('');
+  const [taskSaving, setTaskSaving] = useState(false);
+
+  // Audit Rejection Note State
+  const [rejectingTaskId, setRejectingTaskId] = useState<string | null>(null);
+  const [rejectNote, setRejectNote] = useState('');
+
+  // Task filter
+  const [taskFilter, setTaskFilter] = useState<'OPEN' | 'DONE' | 'ALL'>('OPEN');
+
+  const activeVenues = useMemo(() => venues.filter((v) => !v.is_archived), [venues]);
+  const membersById = useMemo(() => {
+    const m = new Map<string, StaffMember>();
+    for (const row of members) m.set(row.id, row);
+    return m;
+  }, [members]);
+  const referentsById = useMemo(() => {
+    const m = new Map<string, ReverseReferent>();
+    for (const r of admin.referents) m.set(r.id, r);
+    return m;
+  }, [admin.referents]);
+  const venuesById = useMemo(() => {
+    const m = new Map<string, Venue>();
+    for (const v of venues) m.set(v.id, v);
+    return m;
+  }, [venues]);
+
+  const openCreateReferent = () => {
+    setEditingRef(null);
+    setRefName('');
+    setRefPin('');
+    setRefMemberId('');
+    setRefColor(AVATAR_COLORS[admin.referents.length % AVATAR_COLORS.length]);
+    setRefVenueIds(activeVenues.map((v) => v.id));
+    setRefAuditRate(25);
+    setRefActive(true);
+    setRefModalOpen(true);
+  };
+
+  const openEditReferent = (ref: ReverseReferent) => {
+    setEditingRef(ref);
+    setRefName(ref.display_name);
+    setRefPin('');
+    setRefMemberId(ref.staff_member_id || '');
+    setRefColor(ref.color || AVATAR_COLORS[0]);
+    setRefVenueIds(ref.assigned_venue_ids || []);
+    setRefAuditRate(Math.round((ref.audit_sample_rate ?? 0.25) * 100));
+    setRefActive(ref.is_active);
+    setRefModalOpen(true);
+  };
+
+  const toggleVenue = (id: string) => {
+    setRefVenueIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleSaveReferent = async () => {
+    if (!refName.trim()) return;
+    setRefSaving(true);
+    try {
+      if (editingRef) {
+        const ok = await admin.updateReferent({
+          id: editingRef.id,
+          display_name: refName.trim(),
+          pin: refPin.trim() || undefined,
+          staff_member_id: refMemberId || null,
+          color: refColor,
+          assigned_venue_ids: refVenueIds,
+          audit_sample_rate: Math.min(1, Math.max(0, refAuditRate / 100)),
+          is_active: refActive,
+        });
+        if (ok) setRefModalOpen(false);
+      } else {
+        const created = await admin.createReferent({
+          display_name: refName.trim(),
+          pin: refPin.trim(),
+          staff_member_id: refMemberId || null,
+          color: refColor,
+          assigned_venue_ids: refVenueIds,
+          audit_sample_rate: Math.min(1, Math.max(0, refAuditRate / 100)),
+        });
+        if (created) setRefModalOpen(false);
+      }
+    } finally {
+      setRefSaving(false);
+    }
+  };
+
+  const openCreateTask = () => {
+    setEditingTask(null);
+    setTaskTitle('');
+    setTaskDesc('');
+    setTaskCategory('lista_pr');
+    setTaskPriority('normale');
+    setTaskAssignee('');
+    setTaskEventId('');
+    setTaskDueDate('');
+    setTaskModalOpen(true);
+  };
+
+  const openEditTask = (t: ReverseTask) => {
+    setEditingTask(t);
+    setTaskTitle(t.title);
+    setTaskDesc(t.description);
+    setTaskCategory(t.category);
+    setTaskPriority(t.priority);
+    setTaskAssignee(t.assigned_referent_id || '');
+    setTaskEventId(t.event_id || '');
+    setTaskDueDate(t.due_date || '');
+    setTaskModalOpen(true);
+  };
+
+  const handleSaveTask = async () => {
+    if (!taskTitle.trim()) return;
+    setTaskSaving(true);
+    try {
+      if (editingTask) {
+        const ok = await admin.updateTask(editingTask.id, {
+          title: taskTitle.trim(),
+          description: taskDesc.trim(),
+          category: taskCategory,
+          priority: taskPriority,
+          assigned_referent_id: taskAssignee || null,
+          event_id: taskEventId || null,
+          due_date: taskDueDate || null,
+        });
+        if (ok) setTaskModalOpen(false);
+      } else {
+        const ok = await admin.createTask({
+          title: taskTitle.trim(),
+          description: taskDesc.trim(),
+          category: taskCategory,
+          priority: taskPriority,
+          assigned_referent_id: taskAssignee || null,
+          event_id: taskEventId || null,
+          due_date: taskDueDate || null,
+        });
+        if (ok) setTaskModalOpen(false);
+      }
+    } finally {
+      setTaskSaving(false);
+    }
+  };
+
+  const filteredTasks = useMemo(() => {
+    return admin.tasks.filter((t) => {
+      if (taskFilter === 'OPEN') return t.status !== 'completato';
+      if (taskFilter === 'DONE') return t.status === 'completato';
+      return true;
+    });
+  }, [admin.tasks, taskFilter]);
+
+  const auditedHistory = useMemo(
+    () => admin.tasks.filter((t) => t.audit_status === 'verified' || t.audit_status === 'rejected'),
+    [admin.tasks]
+  );
+
+  return (
+    <div className="space-y-4">
+      {/* Header & Sub-tab Switcher */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <SegmentedControl
+          value={subTab}
+          onChange={setSubTab}
+          options={[
+            {
+              value: 'audit',
+              label:
+                admin.pendingAuditCount > 0
+                  ? `Supervisione (${admin.pendingAuditCount})`
+                  : 'Supervisione',
+            },
+            { value: 'tasks', label: `Compiti (${admin.tasks.filter((t) => t.status !== 'completato').length})` },
+            { value: 'accounts', label: `Account (${admin.referents.length})` },
+          ]}
+        />
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={openCreateTask}
+            className="inline-flex items-center gap-1.5 rounded-[10px] px-3 py-2 text-[13px] font-semibold apple-press cursor-pointer"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              color: 'var(--ink-primary)',
+              boxShadow: 'var(--shadow-card)',
+            }}
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Nuovo compito
+          </button>
+          <button
+            type="button"
+            onClick={openCreateReferent}
+            className="inline-flex items-center gap-1.5 rounded-[10px] px-3 py-2 text-[13px] font-semibold text-white apple-press cursor-pointer"
+            style={{ backgroundColor: 'var(--accent)' }}
+          >
+            <UserPlus className="h-4 w-4" aria-hidden="true" />
+            Nuovo referente
+          </button>
+        </div>
+      </div>
+
+      {/* 1. SUPERVISIONE A CAMPIONE */}
+      {subTab === 'audit' && (
+        <div className="space-y-4">
+          <div
+            className="rounded-[16px] p-4"
+            style={{
+              backgroundColor:
+                admin.pendingAuditCount > 0 ? 'var(--status-amber-bg)' : 'var(--bg-surface)',
+              boxShadow: 'var(--shadow-card)',
+            }}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px]"
+                style={{
+                  backgroundColor:
+                    admin.pendingAuditCount > 0 ? 'rgba(255,149,0,0.18)' : 'var(--bg-surface-secondary)',
+                  color: admin.pendingAuditCount > 0 ? 'var(--status-amber)' : 'var(--ink-secondary)',
+                }}
+              >
+                <ShieldAlert className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-[15px] font-semibold">
+                  {admin.pendingAuditCount > 0
+                    ? `${admin.pendingAuditCount} controll${admin.pendingAuditCount === 1 ? 'o' : 'i'} a campione da verificare`
+                    : 'Nessun controllo a campione in attesa'}
+                </h3>
+                <p className="mt-0.5 text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+                  Quando un referente spunta un compito come completato, il sistema ne estrae
+                  casualmente una percentuale (es. 25%) senza avvisarlo, così puoi verificare che
+                  l’abbia svolto davvero.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {admin.pendingAuditTasks.length > 0 && (
+            <div className="space-y-2.5">
+              {admin.pendingAuditTasks.map((task) => {
+                const ref =
+                  (task.completed_by_referent_id &&
+                    referentsById.get(task.completed_by_referent_id)) ||
+                  (task.assigned_referent_id && referentsById.get(task.assigned_referent_id)) ||
+                  null;
+                const isRejecting = rejectingTaskId === task.id;
+
+                return (
+                  <div
+                    key={task.id}
+                    className="rounded-[16px] p-4 space-y-3"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      boxShadow: 'var(--shadow-card)',
+                      border: '1px solid rgba(255, 149, 0, 0.35)',
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                            style={{
+                              backgroundColor: 'var(--status-amber-bg)',
+                              color: 'var(--status-amber)',
+                            }}
+                          >
+                            Verifica a campione
+                          </span>
+                          {ref && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
+                              style={{ backgroundColor: ref.color }}
+                            >
+                              {ref.display_name}
+                            </span>
+                          )}
+                          {task.completed_at && (
+                            <span className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
+                              Spuntato il {new Date(task.completed_at).toLocaleString('it-IT', {
+                                day: '2-digit',
+                                month: 'short',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="mt-1.5 text-[15px] font-semibold">{task.title}</h4>
+                        {task.description && (
+                          <p
+                            className="mt-1 whitespace-pre-wrap text-[13px]"
+                            style={{ color: 'var(--ink-secondary)' }}
+                          >
+                            {task.description}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {task.referent_notes && (
+                      <div
+                        className="rounded-[10px] px-3 py-2 text-[13px]"
+                        style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
+                      >
+                        <span className="font-semibold">Nota referente: </span>
+                        <span style={{ color: 'var(--ink-secondary)' }}>{task.referent_notes}</span>
+                      </div>
+                    )}
+
+                    {isRejecting ? (
+                      <div className="space-y-2">
+                        <input
+                          type="text"
+                          value={rejectNote}
+                          onChange={(e) => setRejectNote(e.target.value)}
+                          placeholder="Motivo del respingimento (visibile al referente)…"
+                          className="w-full rounded-[10px] px-3 py-2 text-[16px] md:text-[13px] outline-none"
+                          style={{
+                            backgroundColor: 'var(--bg-surface-secondary)',
+                            color: 'var(--ink-primary)',
+                          }}
+                        />
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await admin.rejectAuditTask(
+                                task.id,
+                                rejectNote.trim() || 'Controllo non superato: ricontrolla e completa.'
+                              );
+                              setRejectingTaskId(null);
+                              setRejectNote('');
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-[10px] px-3 py-2 text-[13px] font-semibold text-white apple-press cursor-pointer"
+                            style={{ backgroundColor: 'var(--status-red)' }}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                            Conferma respingimento
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRejectingTaskId(null);
+                              setRejectNote('');
+                            }}
+                            className="rounded-[10px] px-3 py-2 text-[13px] font-medium cursor-pointer"
+                            style={{ color: 'var(--ink-secondary)' }}
+                          >
+                            Annulla
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => admin.verifyAuditTask(task.id, '')}
+                          className="inline-flex items-center gap-1.5 rounded-[10px] px-3.5 py-2 text-[13px] font-semibold text-white apple-press cursor-pointer"
+                          style={{ backgroundColor: '#34C759' }}
+                        >
+                          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                          Verificato OK
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRejectingTaskId(task.id);
+                            setRejectNote('');
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-[10px] px-3.5 py-2 text-[13px] font-semibold apple-press cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--status-red-bg)',
+                            color: 'var(--status-red)',
+                          }}
+                        >
+                          <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                          Non svolto · Riapri
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {auditedHistory.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[12px] font-semibold px-1" style={{ color: 'var(--ink-tertiary)' }}>
+                Storico controlli recenti
+              </div>
+              <div className="space-y-1.5">
+                {auditedHistory.slice(0, 8).map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex items-center justify-between gap-2 rounded-[12px] px-3.5 py-2.5 text-[13px]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      boxShadow: 'var(--shadow-card)',
+                    }}
+                  >
+                    <div className="min-w-0 truncate font-medium">{t.title}</div>
+                    <span
+                      className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                      style={{
+                        backgroundColor:
+                          t.audit_status === 'verified'
+                            ? 'var(--status-green-bg)'
+                            : 'var(--status-red-bg)',
+                        color:
+                          t.audit_status === 'verified'
+                            ? 'var(--status-green)'
+                            : 'var(--status-red)',
+                      }}
+                    >
+                      {t.audit_status === 'verified' ? 'Verificato OK' : 'Respinto'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 2. COMPITI & LISTE PR */}
+      {subTab === 'tasks' && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1 rounded-[10px] p-1" style={{ backgroundColor: 'var(--bg-surface-secondary)' }}>
+              {(['OPEN', 'DONE', 'ALL'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setTaskFilter(f)}
+                  className="rounded-[8px] px-2.5 py-1 text-[12px] font-semibold cursor-pointer apple-press"
+                  style={{
+                    backgroundColor: taskFilter === f ? 'var(--bg-surface)' : 'transparent',
+                    color: taskFilter === f ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+                    boxShadow: taskFilter === f ? 'var(--shadow-card)' : 'none',
+                  }}
+                >
+                  {f === 'OPEN' ? 'Attivi' : f === 'DONE' ? 'Completati' : 'Tutti'}
+                </button>
+              ))}
+            </div>
+            <span className="inline-flex items-center gap-1.5 text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+              <Sparkles className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+              Puoi anche dettarli ad Antigravity in chat
+            </span>
+          </div>
+
+          {filteredTasks.length === 0 ? (
+            <div
+              className="rounded-[16px] p-8 text-center"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                boxShadow: 'var(--shadow-card)',
+              }}
+            >
+              <ListChecks className="mx-auto h-8 w-8 opacity-40" aria-hidden="true" />
+              <div className="mt-2 text-[15px] font-semibold">Nessun compito in questa vista</div>
+              <p className="mt-1 text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+                Aggiungi un compito o una lista PR da qui, oppure dettali in chat ad Antigravity.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filteredTasks.map((task) => {
+                const cat = CATEGORY_META[task.category];
+                const st = STATUS_META[task.status];
+                const assignee = task.assigned_referent_id
+                  ? referentsById.get(task.assigned_referent_id)
+                  : null;
+
+                return (
+                  <div
+                    key={task.id}
+                    className="rounded-[15px] p-4 space-y-2"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      boxShadow: 'var(--shadow-card)',
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                            style={{ backgroundColor: cat.bg, color: cat.color }}
+                          >
+                            {cat.label}
+                          </span>
+                          <span
+                            className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                            style={{ backgroundColor: st.bg, color: st.color }}
+                          >
+                            {st.label}
+                          </span>
+                          <span
+                            className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                            style={{
+                              backgroundColor: 'var(--bg-surface-secondary)',
+                              color: 'var(--ink-secondary)',
+                            }}
+                          >
+                            {assignee ? assignee.display_name : 'Tutti i referenti'}
+                          </span>
+                          {task.created_by === 'antigravity' && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                              style={{
+                                backgroundColor: 'rgba(0, 113, 227, 0.12)',
+                                color: 'var(--accent)',
+                              }}
+                            >
+                              <Bot className="h-3 w-3" aria-hidden="true" />
+                              Antigravity
+                            </span>
+                          )}
+                          {task.audit_status === 'pending' && (
+                            <span
+                              className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                              style={{
+                                backgroundColor: 'var(--status-amber-bg)',
+                                color: 'var(--status-amber)',
+                              }}
+                            >
+                              Estratto per controllo
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="mt-1.5 text-[15px] font-semibold">{task.title}</h4>
+                        {task.description && (
+                          <p
+                            className="mt-1 whitespace-pre-wrap text-[13px]"
+                            style={{ color: 'var(--ink-secondary)' }}
+                          >
+                            {task.description}
+                          </p>
+                        )}
+                        {task.referent_notes && (
+                          <p
+                            className="mt-1.5 rounded-[8px] px-2.5 py-1.5 text-[12px]"
+                            style={{
+                              backgroundColor: 'var(--bg-surface-secondary)',
+                              color: 'var(--ink-secondary)',
+                            }}
+                          >
+                            <strong>Nota referente:</strong> {task.referent_notes}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditTask(task)}
+                          aria-label="Modifica compito"
+                          className="flex h-8 w-8 items-center justify-center rounded-[8px] apple-press cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--bg-surface-secondary)',
+                            color: 'var(--ink-secondary)',
+                          }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => admin.deleteTask(task.id)}
+                          aria-label="Elimina compito"
+                          className="flex h-8 w-8 items-center justify-center rounded-[8px] apple-press cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--status-red-bg)',
+                            color: 'var(--status-red)',
+                          }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 3. ACCOUNT REFERENTI */}
+      {subTab === 'accounts' && (
+        <div className="space-y-3">
+          {admin.referents.length === 0 ? (
+            <div
+              className="rounded-[16px] p-8 text-center"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                boxShadow: 'var(--shadow-card)',
+              }}
+            >
+              <Users className="mx-auto h-8 w-8 opacity-40" aria-hidden="true" />
+              <div className="mt-2 text-[15px] font-semibold">Nessun referente configurato</div>
+              <p className="mt-1 text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+                Crea il primo account referente con PIN a 6 cifre, collegalo al suo profilo PR su
+                Reverse e seleziona i locali in cui lavora.
+              </p>
+              <button
+                type="button"
+                onClick={openCreateReferent}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-[11px] px-4 py-2.5 text-[14px] font-semibold text-white apple-press cursor-pointer"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                <UserPlus className="h-4 w-4" aria-hidden="true" />
+                Crea primo referente
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {admin.referents.map((ref) => {
+                const linkedMember = ref.staff_member_id
+                  ? membersById.get(ref.staff_member_id)
+                  : null;
+                const assignedNames = ref.assigned_venue_ids
+                  .map((vid) => venuesById.get(vid)?.name)
+                  .filter(Boolean) as string[];
+
+                return (
+                  <div
+                    key={ref.id}
+                    className="rounded-[16px] p-4 space-y-3"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      boxShadow: 'var(--shadow-card)',
+                      opacity: ref.is_active ? 1 : 0.65,
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white"
+                          style={{ backgroundColor: ref.color }}
+                        >
+                          {getInitials(ref.display_name)}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <h4 className="text-[15px] font-semibold truncate">
+                              {ref.display_name}
+                            </h4>
+                            {!ref.is_active && (
+                              <span
+                                className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                style={{
+                                  backgroundColor: 'var(--status-red-bg)',
+                                  color: 'var(--status-red)',
+                                }}
+                              >
+                                Disattivo
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[12px] truncate" style={{ color: 'var(--ink-secondary)' }}>
+                            {ref.email}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onPreviewReferent(ref.id)}
+                          title="Anteprima portale referente"
+                          aria-label="Anteprima portale referente"
+                          className="flex h-8 w-8 items-center justify-center rounded-[8px] apple-press cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--accent-subtle)',
+                            color: 'var(--accent)',
+                          }}
+                        >
+                          <Eye className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditReferent(ref)}
+                          aria-label="Modifica referente"
+                          className="flex h-8 w-8 items-center justify-center rounded-[8px] apple-press cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--bg-surface-secondary)',
+                            color: 'var(--ink-secondary)',
+                          }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Eliminare definitivamente l'account referente "${ref.display_name}"?`
+                              )
+                            ) {
+                              admin.deleteReferent(ref.id);
+                            }
+                          }}
+                          aria-label="Elimina referente"
+                          className="flex h-8 w-8 items-center justify-center rounded-[8px] apple-press cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--status-red-bg)',
+                            color: 'var(--status-red)',
+                          }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+                      <div className="flex items-center justify-between">
+                        <span>Profilo PR Reverse (Buste):</span>
+                        <span className="font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                          {linkedMember ? linkedMember.full_name : 'Non collegato'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span>Controllo a campione:</span>
+                        <span className="font-semibold tabular-nums" style={{ color: 'var(--ink-primary)' }}>
+                          {Math.round((ref.audit_sample_rate ?? 0.25) * 100)}%
+                        </span>
+                      </div>
+                      <div className="pt-1 flex flex-wrap items-center gap-1">
+                        <MapPin className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                        {assignedNames.length > 0 ? (
+                          assignedNames.map((name) => (
+                            <span
+                              key={name}
+                              className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                              style={{
+                                backgroundColor: 'var(--bg-surface-secondary)',
+                                color: 'var(--ink-primary)',
+                              }}
+                            >
+                              {name}
+                            </span>
+                          ))
+                        ) : (
+                          <span>Tutti i locali (nessun filtro impostato)</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MODAL: CREATE / EDIT REFERENT */}
+      <AppleModal
+        open={refModalOpen}
+        onClose={() => setRefModalOpen(false)}
+        title={editingRef ? `Modifica ${editingRef.display_name}` : 'Nuovo Referente Reverse'}
+      >
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              Nome referente
+            </label>
+            <input
+              type="text"
+              value={refName}
+              onChange={(e) => setRefName(e.target.value)}
+              placeholder="Es. Marco Rossi"
+              className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
+              style={{
+                backgroundColor: 'var(--bg-surface-secondary)',
+                color: 'var(--ink-primary)',
+              }}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-[12px] font-semibold flex items-center gap-1.5" style={{ color: 'var(--ink-secondary)' }}>
+              <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+              {editingRef ? 'Nuovo PIN a 6 cifre (lascia vuoto per non cambiarlo)' : 'PIN di accesso (6 cifre)'}
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              value={refPin}
+              onChange={(e) => setRefPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="Es. 123456"
+              className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] tabular-nums tracking-[0.2em] outline-none"
+              style={{
+                backgroundColor: 'var(--bg-surface-secondary)',
+                color: 'var(--ink-primary)',
+              }}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              Collega a PR Reverse (per buste e statistiche personali)
+            </label>
+            <select
+              value={refMemberId}
+              onChange={(e) => setRefMemberId(e.target.value)}
+              className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
+              style={{
+                backgroundColor: 'var(--bg-surface-secondary)',
+                color: 'var(--ink-primary)',
+              }}
+            >
+              <option value="">— Seleziona PR dallo staff Reverse —</option>
+              {members
+                .filter((m) => !m.is_self)
+                .map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.full_name}
+                    {m.nickname ? ` (${m.nickname})` : ''}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          {/* Assigned Venues */}
+          <div className="space-y-1.5">
+            <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              Locali in cui lavora (per calcolo medie personali)
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {activeVenues.map((v) => {
+                const selected = refVenueIds.includes(v.id);
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => toggleVenue(v.id)}
+                    className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium cursor-pointer apple-press transition-colors"
+                    style={{
+                      backgroundColor: selected ? 'var(--accent)' : 'var(--bg-surface-secondary)',
+                      color: selected ? '#fff' : 'var(--ink-primary)',
+                    }}
+                  >
+                    {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                    {v.name}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
+              Il referente vedrà comunque tutte le serate in “Numeri Reverse”, ma le sue medie
+              personali conteranno solo i locali selezionati qui.
+            </p>
+          </div>
+
+          {/* Audit Sample Rate */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[12px] font-semibold">
+              <span style={{ color: 'var(--ink-secondary)' }}>
+                Probabilità controllo a campione sui compiti
+              </span>
+              <span className="tabular-nums">{refAuditRate}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={refAuditRate}
+              onChange={(e) => setRefAuditRate(Number(e.target.value))}
+              className="w-full accent-[var(--accent)]"
+            />
+          </div>
+
+          {/* Avatar Color */}
+          <div className="space-y-1.5">
+            <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              Colore profilo
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {AVATAR_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setRefColor(c)}
+                  aria-label={`Colore ${c}`}
+                  className="h-7 w-7 rounded-full cursor-pointer apple-press"
+                  style={{
+                    backgroundColor: c,
+                    boxShadow: refColor === c ? `0 0 0 2px var(--bg-surface), 0 0 0 4px ${c}` : 'none',
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+
+          {editingRef && (
+            <div
+              className="flex items-center justify-between rounded-[12px] px-3.5 py-2.5"
+              style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
+            >
+              <div>
+                <div className="text-[14px] font-medium">Account attivo</div>
+                <div className="text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+                  Se disattivo non può accedere né con PIN né con Face ID
+                </div>
+              </div>
+              <AppleSwitch checked={refActive} onChange={setRefActive} />
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setRefModalOpen(false)}
+              className="rounded-[11px] px-4 py-2.5 text-[14px] font-medium cursor-pointer"
+              style={{ color: 'var(--ink-secondary)' }}
+            >
+              Annulla
+            </button>
+            <button
+              type="button"
+              disabled={
+                refSaving || !refName.trim() || (!editingRef && refPin.trim().length !== 6)
+              }
+              onClick={handleSaveReferent}
+              className="inline-flex items-center gap-1.5 rounded-[11px] px-4 py-2.5 text-[14px] font-semibold text-white apple-press cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+              {refSaving ? 'Salvataggio…' : editingRef ? 'Salva modifiche' : 'Crea account'}
+            </button>
+          </div>
+        </div>
+      </AppleModal>
+
+      {/* MODAL: CREATE / EDIT TASK */}
+      <AppleModal
+        open={taskModalOpen}
+        onClose={() => setTaskModalOpen(false)}
+        title={editingTask ? 'Modifica compito' : 'Nuovo compito / Lista PR'}
+      >
+        <div className="space-y-3.5">
+          <div className="space-y-1.5">
+            <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              Titolo
+            </label>
+            <input
+              type="text"
+              value={taskTitle}
+              onChange={(e) => setTaskTitle(e.target.value)}
+              placeholder="Es. Lista PR nuovi da contattare per sabato"
+              className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
+              style={{
+                backgroundColor: 'var(--bg-surface-secondary)',
+                color: 'var(--ink-primary)',
+              }}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              Dettagli / Elenco PR
+            </label>
+            <textarea
+              rows={4}
+              value={taskDesc}
+              onChange={(e) => setTaskDesc(e.target.value)}
+              placeholder="Scrivi istruzioni o incolla l’elenco nomi da contattare…"
+              className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none resize-y"
+              style={{
+                backgroundColor: 'var(--bg-surface-secondary)',
+                color: 'var(--ink-primary)',
+              }}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-1.5">
+              <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                Categoria
+              </label>
+              <select
+                value={taskCategory}
+                onChange={(e) => setTaskCategory(e.target.value as ReverseTaskCategory)}
+                className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-surface-secondary)',
+                  color: 'var(--ink-primary)',
+                }}
+              >
+                <option value="lista_pr">Lista PR</option>
+                <option value="compito">Compito</option>
+                <option value="avviso">Avviso</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                Priorità
+              </label>
+              <select
+                value={taskPriority}
+                onChange={(e) => setTaskPriority(e.target.value as ReverseTaskPriority)}
+                className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-surface-secondary)',
+                  color: 'var(--ink-primary)',
+                }}
+              >
+                <option value="bassa">Bassa</option>
+                <option value="normale">Normale</option>
+                <option value="alta">Alta</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="space-y-1.5">
+              <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                Assegnato a
+              </label>
+              <select
+                value={taskAssignee}
+                onChange={(e) => setTaskAssignee(e.target.value)}
+                className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-surface-secondary)',
+                  color: 'var(--ink-primary)',
+                }}
+              >
+                <option value="">Tutti i referenti Reverse</option>
+                {admin.referents.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.display_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                Serata collegata (opzionale)
+              </label>
+              <select
+                value={taskEventId}
+                onChange={(e) => setTaskEventId(e.target.value)}
+                className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-surface-secondary)',
+                  color: 'var(--ink-primary)',
+                }}
+              >
+                <option value="">Nessuna serata specifica</option>
+                {events.slice(0, 20).map((ev) => (
+                  <option key={ev.id} value={ev.id}>
+                    {formatDateDayMonth(ev.event_date)} · {ev.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              Scadenza (opzionale)
+            </label>
+            <input
+              type="date"
+              value={taskDueDate}
+              onChange={(e) => setTaskDueDate(e.target.value)}
+              className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
+              style={{
+                backgroundColor: 'var(--bg-surface-secondary)',
+                color: 'var(--ink-primary)',
+              }}
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setTaskModalOpen(false)}
+              className="rounded-[11px] px-4 py-2.5 text-[14px] font-medium cursor-pointer"
+              style={{ color: 'var(--ink-secondary)' }}
+            >
+              Annulla
+            </button>
+            <button
+              type="button"
+              disabled={taskSaving || !taskTitle.trim()}
+              onClick={handleSaveTask}
+              className="inline-flex items-center gap-1.5 rounded-[11px] px-4 py-2.5 text-[14px] font-semibold text-white apple-press cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              {taskSaving ? 'Salvataggio…' : editingTask ? 'Salva modifiche' : 'Pubblica compito'}
+            </button>
+          </div>
+        </div>
+      </AppleModal>
+    </div>
+  );
+}

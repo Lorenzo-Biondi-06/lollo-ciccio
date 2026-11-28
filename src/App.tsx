@@ -15,6 +15,7 @@ import { useTheme } from './hooks/useTheme';
 import { useAppData } from './hooks/useAppData';
 import { useStaffData } from './hooks/useStaffData';
 import { useTicketSmsData } from './hooks/useTicketSmsData';
+import { useReverseReferentsAdmin } from './hooks/useReverseReferentsAdmin';
 import { LockScreen } from './components/LockScreen';
 import { BiometricSetupModal } from './components/BiometricSetupModal';
 import { AppShell, type NavTab } from './components/AppShell';
@@ -38,6 +39,9 @@ const LedgerView = lazy(() =>
 const SettingsView = lazy(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
+const ReferentWorkspace = lazy(() =>
+  import('./components/ReferentWorkspace').then((m) => ({ default: m.ReferentWorkspace }))
+);
 
 export default function App() {
   const { preference, setPreference, isDark } = useTheme();
@@ -56,6 +60,7 @@ export default function App() {
   const [newEventOpen, setNewEventOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [ticketSmsModalOpen, setTicketSmsModalOpen] = useState(false);
+  const [previewReferentId, setPreviewReferentId] = useState<string | null>(null);
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
   );
@@ -89,32 +94,39 @@ export default function App() {
   }, []);
 
   const currentAccount = useMemo(() => {
-    const email = session?.user?.email || '';
+    const email = (session?.user?.email || '').toLowerCase();
     const matched = TEAM_ACCOUNTS.find((a) => a.email === email);
-    if (matched) return matched;
+    if (matched) return { ...matched, isReferent: false };
+    const metaPromoterId = String(session?.user?.user_metadata?.promoter_id || '');
+    const isRef =
+      session?.user?.user_metadata?.role === 'referente' || metaPromoterId.startsWith('ref:');
     return {
-      promoterId: 'lollo',
+      promoterId: isRef ? metaPromoterId || `ref:${session?.user?.id || ''}` : 'lollo',
       email,
-      displayName: String(session?.user?.user_metadata?.display_name || 'Lollo'),
-      fullName: String(session?.user?.user_metadata?.full_name || 'Lorenzo Biondi'),
-      initials: 'LC',
-      color: '#0071E3',
+      displayName: String(session?.user?.user_metadata?.display_name || (isRef ? 'Referente' : 'Lollo')),
+      fullName: String(session?.user?.user_metadata?.full_name || (isRef ? 'Referente Reverse' : 'Lorenzo Biondi')),
+      initials: isRef ? 'RV' : 'LC',
+      color: isRef ? '#34C759' : '#0071E3',
+      isReferent: isRef,
     };
   }, [session]);
 
+  const isReferent = currentAccount.isReferent;
   const ownerPromoterId: 'lollo' | 'ciccio' =
     currentAccount.promoterId === 'ciccio' ? 'ciccio' : 'lollo';
-  const ticketSmsEnabled = ownerPromoterId === 'lollo';
+  const ticketSmsEnabled = !isReferent && ownerPromoterId === 'lollo';
 
   const isUnlocked = Boolean(session) && visitUnlocked;
-  const data = useAppData(isUnlocked);
-  const staffData = useStaffData(isUnlocked, ownerPromoterId, data.pushUndo, () => {
+  const adminUnlocked = isUnlocked && !isReferent;
+  const data = useAppData(adminUnlocked);
+  const staffData = useStaffData(adminUnlocked, ownerPromoterId, data.pushUndo, () => {
     data.fetchAll(true);
   });
-  const ticketSmsData = useTicketSmsData(isUnlocked && ticketSmsEnabled, () => {
+  const ticketSmsData = useTicketSmsData(adminUnlocked && ticketSmsEnabled, () => {
     data.fetchAll(true);
     staffData.fetchStaff(true);
   });
+  const referentsAdmin = useReverseReferentsAdmin(adminUnlocked && ownerPromoterId === 'lollo');
 
   const handleSelectNavTab = (tab: NavTab) => {
     if (tab === activeTab && (tab === 'events' || tab === 'staff') && selectedEventId) {
@@ -230,6 +242,47 @@ export default function App() {
             }
           }}
         />
+      ) : isReferent || previewReferentId ? (
+        <Suspense
+          fallback={
+            <div
+              className="min-h-dvh flex items-center justify-center"
+              style={{ backgroundColor: 'var(--bg-canvas)' }}
+            >
+              <div
+                className="h-6 w-6 animate-spin rounded-full border-2 border-t-transparent"
+                style={{ borderColor: 'var(--accent)', borderTopColor: 'transparent' }}
+              />
+            </div>
+          }
+        >
+          <ReferentWorkspace
+            previewReferentId={isReferent ? null : previewReferentId}
+            onExitPreview={isReferent ? undefined : () => setPreviewReferentId(null)}
+            isDark={isDark}
+            onToggleTheme={() => setPreference(isDark ? 'light' : 'dark')}
+            bioCap={bioCap}
+            hasLocalPasskey={Boolean(getLocalCredentialId(currentAccount.promoterId))}
+            onOpenBiometricSetup={isReferent ? () => setShowBioPrompt(true) : undefined}
+            onLogout={async () => {
+              markSessionUnlockedThisVisit(false);
+              setVisitUnlocked(false);
+              setPreviewReferentId(null);
+              await supabase.auth.signOut();
+              setSession(null);
+            }}
+          />
+          {isReferent && bioCap?.supported && (
+            <BiometricSetupModal
+              open={showBioPrompt}
+              onClose={() => setShowBioPrompt(false)}
+              promoterId={currentAccount.promoterId}
+              displayName={currentAccount.displayName}
+              capability={bioCap}
+              onEnrolled={() => setShowBioPrompt(false)}
+            />
+          )}
+        </Suspense>
       ) : (
         <AppShell
           activeTab={activeTab}
@@ -240,7 +293,9 @@ export default function App() {
           userColor={currentAccount.color}
           syncState={data.syncState}
           openMancantiCount={openMancantiCount}
-          openStaffMancantiCount={openStaffMancantiCount}
+          openStaffMancantiCount={
+            openStaffMancantiCount + (ownerPromoterId === 'lollo' ? referentsAdmin.pendingAuditCount : 0)
+          }
           canUndo={data.canUndo}
           undoCount={data.undoCount}
           lastUndoLabel={data.lastUndoLabel}
@@ -371,6 +426,12 @@ export default function App() {
                         `Prevendite di ${currentAccount.displayName} aggiornate sulla serata (${quantity} px)`
                       );
                     }}
+                    referentsAdmin={ownerPromoterId === 'lollo' ? referentsAdmin : undefined}
+                    onPreviewReferent={
+                      ownerPromoterId === 'lollo'
+                        ? (refId) => setPreviewReferentId(refId)
+                        : undefined
+                    }
                   />
                 )}
 

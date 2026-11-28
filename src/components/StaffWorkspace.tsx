@@ -20,6 +20,8 @@ import {
   X,
 } from 'lucide-react';
 import { StaffEventDetail } from './StaffEventDetail';
+import { ReverseReferentsAdminPanel } from './ReverseReferentsAdminPanel';
+import type { useReverseReferentsAdmin } from '../hooks/useReverseReferentsAdmin';
 import {
   AppleModal,
   AppleSwitch,
@@ -48,7 +50,7 @@ import type {
   StaffTier,
 } from '../types/staff';
 
-type WorkspaceSection = 'events' | 'ledger' | 'team';
+type WorkspaceSection = 'events' | 'ledger' | 'team' | 'referents';
 type EventListFilter = 'ALL' | 'OPEN_MANCANTI' | 'UNPAID_BUSTA';
 type LedgerMode = 'by_pr' | 'by_event';
 type LedgerFilter = 'OPEN' | 'MANCANTI' | 'BUSTE' | 'ALL';
@@ -207,6 +209,8 @@ export function StaffWorkspace({
   onTriggerTicketSmsSync,
   onOpenCashCollection,
   onSyncPresalesToMain,
+  referentsAdmin,
+  onPreviewReferent,
 }: {
   events: FullEvent[];
   mainSummaries: Map<string, EventSummary>;
@@ -232,6 +236,8 @@ export function StaffWorkspace({
     revenue: number,
     oneToOne: number
   ) => Promise<void>;
+  referentsAdmin?: ReturnType<typeof useReverseReferentsAdmin>;
+  onPreviewReferent?: (referentId: string) => void;
 }) {
   const [section, setSection] = useState<WorkspaceSection>('events');
   const [search, setSearch] = useState('');
@@ -812,9 +818,33 @@ export function StaffWorkspace({
               label: openPendingCount > 0 ? `Saldi & Buste (${openPendingCount})` : 'Saldi & Buste',
             },
             { value: 'team', label: 'Staff & Piani' },
+            ...(ownerPromoterId === 'lollo' && referentsAdmin
+              ? [
+                  {
+                    value: 'referents' as const,
+                    label:
+                      referentsAdmin.pendingAuditCount > 0
+                        ? `Referenti (${referentsAdmin.pendingAuditCount})`
+                        : 'Referenti',
+                  },
+                ]
+              : []),
           ]}
         />
       </div>
+
+      {/* SECTION 4: REFERENTI REVERSE (Lollo-only) */}
+      {section === 'referents' && ownerPromoterId === 'lollo' && referentsAdmin && (
+        <div className="mx-auto max-w-5xl px-4 lg:px-6 py-4">
+          <ReverseReferentsAdminPanel
+            admin={referentsAdmin}
+            members={staffData.members}
+            venues={venues}
+            events={events}
+            onPreviewReferent={(refId) => onPreviewReferent?.(refId)}
+          />
+        </div>
+      )}
 
       {/* SECTION 1: SERATE (Exclusively Active vs Past) */}
       {section === 'events' &&

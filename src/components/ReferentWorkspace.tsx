@@ -160,6 +160,11 @@ export function ReferentWorkspace({
   } | null>(null);
   const mgrAvatarInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Quick Create PR Modal State (for Referenti & Gestori)
+  const [newPrModalOpen, setNewPrModalOpen] = useState(false);
+  const [newPrNameInput, setNewPrNameInput] = useState('');
+  const [creatingPr, setCreatingPr] = useState(false);
+
   const data = portal.data;
   const profile = data?.profile ?? null;
   const venues = data?.venues ?? [];
@@ -1876,13 +1881,37 @@ export function ReferentWorkspace({
             <div className="space-y-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                 <div>
-                  <h1 className="text-[22px] font-bold tracking-tight">Referenti</h1>
+                  <h1 className="text-[22px] font-bold tracking-tight">Referenti &amp; PR</h1>
                 </div>
 
-                {!previewReferentId && (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
+                      if (previewReferentId) {
+                        toast.info('Anteprima in sola lettura');
+                        return;
+                      }
+                      setNewPrNameInput('');
+                      setNewPrModalOpen(true);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-[10px] px-3.5 py-2 text-[13px] font-semibold apple-press cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      color: 'var(--ink-primary)',
+                      boxShadow: 'var(--shadow-card)',
+                    }}
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    Nuovo PR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (previewReferentId) {
+                        toast.info('Anteprima in sola lettura');
+                        return;
+                      }
                       setEditingMgrRef(null);
                       setMgrName('');
                       setMgrPin(generateRandomPin());
@@ -1904,7 +1933,7 @@ export function ReferentWorkspace({
                     <UserPlus className="h-4 w-4" aria-hidden="true" />
                     Abilita referente
                   </button>
-                )}
+                </div>
               </div>
 
               {(data?.managed_referents || []).length === 0 ? (
@@ -2046,6 +2075,83 @@ export function ReferentWorkspace({
                   })}
                 </div>
               )}
+
+              {/* I miei PR (team del Gestore) */}
+              <div
+                className="space-y-3 pt-4"
+                style={{ borderTop: '0.5px solid var(--separator)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-[16px] font-bold tracking-tight">
+                    I miei PR (
+                    {
+                      portal.staffDataAdapter.members.filter(
+                        (m) => !m.is_self && m.id !== profile?.staff_member_id
+                      ).length
+                    }
+                    )
+                  </h2>
+                </div>
+                {portal.staffDataAdapter.members.filter(
+                  (m) => !m.is_self && m.id !== profile?.staff_member_id
+                ).length === 0 ? (
+                  <div
+                    className="rounded-[14px] p-5 text-center text-[13px]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      color: 'var(--ink-secondary)',
+                      boxShadow: 'var(--shadow-card)',
+                    }}
+                  >
+                    Nessun PR nel tuo team. Tocca <strong>Nuovo PR</strong> per aggiungerne uno.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {portal.staffDataAdapter.members
+                      .filter((m) => !m.is_self && m.id !== profile?.staff_member_id)
+                      .map((m) => {
+                        const isRef = (data?.managed_referents || []).some(
+                          (r) => r.staff_member_id === m.id
+                        );
+                        return (
+                          <div
+                            key={m.id}
+                            className="rounded-[13px] px-3.5 py-2.5 flex items-center justify-between gap-2"
+                            style={{
+                              backgroundColor: 'var(--bg-surface)',
+                              boxShadow: 'var(--shadow-card)',
+                            }}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[14px] font-semibold truncate">
+                                {m.nickname?.trim() || m.full_name}
+                              </div>
+                              {m.nickname && m.nickname !== m.full_name && (
+                                <div
+                                  className="text-[11px] truncate"
+                                  style={{ color: 'var(--ink-tertiary)' }}
+                                >
+                                  {m.full_name}
+                                </div>
+                              )}
+                            </div>
+                            {isRef && (
+                              <span
+                                className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                style={{
+                                  backgroundColor: 'var(--status-green-bg)',
+                                  color: 'var(--status-green)',
+                                }}
+                              >
+                                Referente
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -2691,6 +2797,63 @@ export function ReferentWorkspace({
             </button>
           </div>
         )}
+      </AppleModal>
+
+      {/* MODAL: NUOVO PR */}
+      <AppleModal
+        open={newPrModalOpen}
+        onClose={() => setNewPrModalOpen(false)}
+        title="Nuovo PR nel tuo team"
+      >
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              Nome e cognome / soprannome PR
+            </label>
+            <input
+              type="text"
+              value={newPrNameInput}
+              onChange={(e) => setNewPrNameInput(e.target.value)}
+              placeholder="Es. Marco Rossi"
+              className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
+              style={{
+                backgroundColor: 'var(--bg-surface-secondary)',
+                color: 'var(--ink-primary)',
+              }}
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setNewPrModalOpen(false)}
+              className="rounded-[11px] px-4 py-2.5 text-[14px] font-medium cursor-pointer"
+              style={{ color: 'var(--ink-secondary)' }}
+            >
+              Annulla
+            </button>
+            <button
+              type="button"
+              disabled={creatingPr || !newPrNameInput.trim()}
+              onClick={async () => {
+                setCreatingPr(true);
+                try {
+                  const created = await portal.quickCreateMember(newPrNameInput.trim());
+                  if (created) {
+                    setNewPrModalOpen(false);
+                    setNewPrNameInput('');
+                  }
+                } finally {
+                  setCreatingPr(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-[11px] px-4 py-2.5 text-[14px] font-semibold text-white apple-press cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {creatingPr ? 'Creazione…' : 'Crea PR'}
+            </button>
+          </div>
+        </div>
       </AppleModal>
     </div>
   );

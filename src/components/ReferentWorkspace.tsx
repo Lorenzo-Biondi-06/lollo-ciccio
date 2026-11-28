@@ -438,6 +438,97 @@ export function ReferentWorkspace({
       .sort((a, b) => b.score - a.score || b.people - a.people);
   }, [data, reverseEvents, rankingMode, rankingMetric, effectiveRankingEventId]);
 
+  // Compute the referent with the most 1st-place finishes across all leaderboards
+  const crownReferentId = useMemo<string | null>(() => {
+    if (!data || data.referents.length === 0) return null;
+    const stats = data.leaderboard_stats || [];
+    const firstPlaces = new Map<string, number>();
+    const totalPeopleByRef = new Map<string, number>();
+
+    const awardWinner = (scores: Map<string, number>) => {
+      let bestScore = 0;
+      let winnerId: string | null = null;
+      let tie = false;
+      for (const [refId, val] of scores.entries()) {
+        if (val <= 0) continue;
+        if (val > bestScore) {
+          bestScore = val;
+          winnerId = refId;
+          tie = false;
+        } else if (val === bestScore) {
+          tie = true;
+        }
+      }
+      if (winnerId && !tie) {
+        firstPlaces.set(winnerId, (firstPlaces.get(winnerId) || 0) + 1);
+      }
+    };
+
+    // 1) Per-event leaderboards (people, presales, tables)
+    for (const ev of reverseEvents) {
+      const evStats = stats.filter((s) => s.event_id === ev.id);
+      if (evStats.length === 0) continue;
+      for (const metric of ['total_people', 'presales_qty', 'tables_count'] as const) {
+        const m = new Map<string, number>();
+        for (const s of evStats) {
+          m.set(s.referent_id, (m.get(s.referent_id) || 0) + s[metric]);
+        }
+        awardWinner(m);
+      }
+    }
+
+    // 2) Overall average & total leaderboards across the 3 metrics
+    for (const mode of ['average', 'total'] as const) {
+      for (const metric of ['people', 'presales', 'tables'] as const) {
+        const m = new Map<string, number>();
+        for (const peer of data.referents) {
+          const peerVenues = new Set(peer.assigned_venue_ids || []);
+          const hasPeerVenues = peerVenues.size > 0;
+          const eligibleEventIds = new Set(
+            reverseEvents
+              .filter((ev) => !hasPeerVenues || Boolean(ev.venue_id && peerVenues.has(ev.venue_id)))
+              .map((ev) => ev.id)
+          );
+          let sum = 0;
+          let totPeople = 0;
+          for (const s of stats) {
+            if (s.referent_id !== peer.id) continue;
+            totPeople += s.total_people;
+            if (mode === 'average' && !eligibleEventIds.has(s.event_id)) continue;
+            sum +=
+              metric === 'people'
+                ? s.total_people
+                : metric === 'presales'
+                  ? s.presales_qty
+                  : s.tables_count;
+          }
+          totalPeopleByRef.set(peer.id, totPeople);
+          const val =
+            mode === 'average'
+              ? eligibleEventIds.size > 0
+                ? Math.round((sum / eligibleEventIds.size) * 10) / 10
+                : 0
+              : sum;
+          m.set(peer.id, val);
+        }
+        awardWinner(m);
+      }
+    }
+
+    let topId: string | null = null;
+    let topWins = 0;
+    let topPeople = -1;
+    for (const [refId, wins] of firstPlaces.entries()) {
+      const ppl = totalPeopleByRef.get(refId) || 0;
+      if (wins > topWins || (wins === topWins && ppl > topPeople)) {
+        topId = refId;
+        topWins = wins;
+        topPeople = ppl;
+      }
+    }
+    return topId;
+  }, [data, reverseEvents]);
+
   // ============================================================================
   // TAB 5: COMPITI
   // ============================================================================
@@ -745,6 +836,7 @@ export function ReferentWorkspace({
                 name={profile?.display_name || 'RV'}
                 color={profile?.color || '#34C759'}
                 avatarUrl={profile?.avatar_url}
+                hasCrown={Boolean(profile?.id && profile.id === crownReferentId)}
                 sizeClass="h-7 w-7"
                 textClass="text-[11px]"
               />
@@ -790,6 +882,7 @@ export function ReferentWorkspace({
             name={profile?.display_name || 'RV'}
             color={profile?.color || '#34C759'}
             avatarUrl={profile?.avatar_url}
+            hasCrown={Boolean(profile?.id && profile.id === crownReferentId)}
             sizeClass="h-8 w-8"
             textClass="text-[11px]"
           />
@@ -1079,6 +1172,7 @@ export function ReferentWorkspace({
                             name={row.peer.display_name}
                             color={row.peer.color}
                             avatarUrl={row.peer.avatar_url}
+                            hasCrown={row.peer.id === crownReferentId}
                           />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -1853,6 +1947,7 @@ export function ReferentWorkspace({
                               name={ref.display_name}
                               color={ref.color}
                               avatarUrl={ref.avatar_url}
+                              hasCrown={ref.id === crownReferentId}
                             />
                             <div className="min-w-0">
                               <div className="flex items-center gap-2">

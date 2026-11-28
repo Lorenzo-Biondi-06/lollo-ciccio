@@ -393,10 +393,11 @@ export function ReferentWorkspace({
           };
         }
 
-        // Eligible nights for this peer based on THEIR assigned venues!
+        // Eligible nights for this peer based on THEIR assigned venues (last 10 events for average)!
         const eligibleEventIds = new Set(
           reverseEvents
             .filter((ev) => !hasPeerVenues || Boolean(ev.venue_id && peerVenues.has(ev.venue_id)))
+            .slice(0, 10)
             .map((ev) => ev.id)
         );
 
@@ -486,6 +487,7 @@ export function ReferentWorkspace({
           const eligibleEventIds = new Set(
             reverseEvents
               .filter((ev) => !hasPeerVenues || Boolean(ev.venue_id && peerVenues.has(ev.venue_id)))
+              .slice(0, 10)
               .map((ev) => ev.id)
           );
           let sum = 0;
@@ -1118,7 +1120,7 @@ export function ReferentWorkspace({
                         boxShadow: 'var(--shadow-card)',
                       }}
                     >
-                      {reverseEvents.map((ev) => (
+                      {reverseEvents.slice(0, 10).map((ev) => (
                         <option key={ev.id} value={ev.id}>
                           {formatDateDayMonth(ev.event_date)} · {ev.title} ({ev.venue_name})
                         </option>
@@ -1129,8 +1131,8 @@ export function ReferentWorkspace({
 
                 {rankingMode === 'average' && (
                   <p className="text-[12px]" style={{ color: 'var(--ink-tertiary)' }}>
-                    La media di ciascun referente è calcolata solo sulle serate dei locali in cui
-                    lavora.
+                    La media di ciascun referente è calcolata sugli ultimi 10 eventi dei locali in
+                    cui lavora.
                   </p>
                 )}
 

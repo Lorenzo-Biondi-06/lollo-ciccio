@@ -1002,6 +1002,7 @@ export function ReferentWorkspace({
             onOpenEventInStaff={() => setCashEventId(null)}
             onBack={() => setCashEventId(null)}
             hideEventSelector={true}
+            excludeMemberId={profile?.staff_member_id || null}
           />
         ) : activeTab === 'events' && selectedTeamEvent ? (
           <StaffEventDetail
@@ -1041,6 +1042,7 @@ export function ReferentWorkspace({
             onAssignMemberPlan={portal.assignMemberPlan}
             onQuickCreateMember={portal.quickCreateMember}
             hideOwnerMargin={true}
+            ownStaffMemberId={profile?.staff_member_id || null}
           />
         ) : (
         <div className="mx-auto max-w-5xl px-4 lg:px-7 py-5 space-y-5">

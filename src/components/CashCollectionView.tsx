@@ -90,6 +90,7 @@ export function CashCollectionView({
   onOpenEventInStaff,
   onBack,
   hideEventSelector = false,
+  excludeMemberId = null,
 }: {
   events: FullEvent[];
   selectedEventId: string | null;
@@ -102,6 +103,7 @@ export function CashCollectionView({
   onOpenEventInStaff: (eventId: string) => void;
   onBack?: () => void;
   hideEventSelector?: boolean;
+  excludeMemberId?: string | null;
 }) {
   const [activeTab, setActiveTab] = useState<CashTab>('collect');
   const [prFilter, setPrFilter] = useState<PrListFilter>('OWING');
@@ -198,11 +200,13 @@ export function CashCollectionView({
   // Categorized PRs for live collection (sorted by highest owed first!)
   const prCards = useMemo(() => {
     if (!activeSummary) return { owing: [], settled: [], all: [] };
-    const all = [...activeSummary.membersRollup].sort((a, b) => {
-      if (b.mancantiTotal > 0.01 && a.mancantiTotal <= 0.01) return 1;
-      if (a.mancantiTotal > 0.01 && b.mancantiTotal <= 0.01) return -1;
-      return b.mancantiTotal - a.mancantiTotal || b.scaricoTotal - a.scaricoTotal;
-    });
+    const all = activeSummary.membersRollup
+      .filter((r) => !excludeMemberId || r.member?.id !== excludeMemberId)
+      .sort((a, b) => {
+        if (b.mancantiTotal > 0.01 && a.mancantiTotal <= 0.01) return 1;
+        if (a.mancantiTotal > 0.01 && b.mancantiTotal <= 0.01) return -1;
+        return b.mancantiTotal - a.mancantiTotal || b.scaricoTotal - a.scaricoTotal;
+      });
     const q = search.trim().toLowerCase();
     const matches = (r: StaffMemberEventRollup) =>
       !q ||
@@ -213,7 +217,7 @@ export function CashCollectionView({
     const owing = filteredAll.filter((r) => r.mancantiTotal > 0.01);
     const settled = filteredAll.filter((r) => r.mancantiTotal <= 0.01);
     return { owing, settled, all: filteredAll };
-  }, [activeSummary, search]);
+  }, [activeSummary, search, excludeMemberId]);
 
   const visibleCards =
     prFilter === 'OWING'
@@ -257,6 +261,7 @@ export function CashCollectionView({
     displayName: string;
     fullName: string;
   }) => {
+    if (excludeMemberId && target.staffMemberId === excludeMemberId) return;
     setTargetPrKey(target);
     setAmountDraft('');
     setMethod('cash');

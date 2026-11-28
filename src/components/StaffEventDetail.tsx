@@ -110,6 +110,7 @@ export function StaffEventDetail({
   onAssignMemberPlan,
   onQuickCreateMember,
   hideOwnerMargin = false,
+  ownStaffMemberId = null,
 }: {
   event: FullEvent;
   mainSummary: EventSummary | undefined;
@@ -172,7 +173,10 @@ export function StaffEventDetail({
   onAssignMemberPlan: (member: StaffMember, planId: string | null) => Promise<void>;
   onQuickCreateMember: (fullName: string) => Promise<StaffMember | null>;
   hideOwnerMargin?: boolean;
+  ownStaffMemberId?: string | null;
 }) {
+  const isOwnReferentRow = (memberId: string | null | undefined) =>
+    Boolean(hideOwnerMargin && ownStaffMemberId && memberId === ownStaffMemberId);
   const [subView, setSubView] = useState<StaffSubView>('rollup');
   const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText] = useState('');
@@ -543,7 +547,7 @@ export function StaffEventDetail({
               <span className="text-[12px] font-medium truncate" style={{ color: 'var(--ink-secondary)' }}>
                 Mancanti
               </span>
-              {staffSummary.totalMancanti > 0.01 && (
+              {!hideOwnerMargin && staffSummary.totalMancanti > 0.01 && (
                 <button
                   type="button"
                   onClick={handleSettleAllStaff}
@@ -801,7 +805,7 @@ export function StaffEventDetail({
                         </span>
                       </div>
                     </div>
-                    {r.mancantiTotal > 0.01 && (
+                    {!isOwnReferentRow(r.member?.id) && r.mancantiTotal > 0.01 && (
                       <button
                         type="button"
                         onClick={() => onSettleMemberCash(r)}
@@ -836,18 +840,33 @@ export function StaffEventDetail({
                         {formatEur(r.bustaTotal, true)}
                       </div>
                     </div>
-                    {r.bustaTotal > 0 && (
-                      <label className="inline-flex items-center gap-2 cursor-pointer select-none shrink-0">
-                        <span className="text-[12px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                    {r.bustaTotal > 0 &&
+                      (isOwnReferentRow(r.member?.id) ? (
+                        <span
+                          className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold shrink-0"
+                          style={{
+                            backgroundColor: r.allBustaPaid
+                              ? 'var(--status-green-bg)'
+                              : 'var(--status-amber-bg)',
+                            color: r.allBustaPaid
+                              ? 'var(--status-green)'
+                              : 'var(--status-amber)',
+                          }}
+                        >
                           {r.allBustaPaid ? 'Pagata' : 'Da pagare'}
                         </span>
-                        <AppleSwitch
-                          checked={r.allBustaPaid}
-                          label={`Busta pagata ${r.displayName}`}
-                          onChange={(checked) => onToggleMemberBustaPaid(r, checked)}
-                        />
-                      </label>
-                    )}
+                      ) : (
+                        <label className="inline-flex items-center gap-2 cursor-pointer select-none shrink-0">
+                          <span className="text-[12px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                            {r.allBustaPaid ? 'Pagata' : 'Da pagare'}
+                          </span>
+                          <AppleSwitch
+                            checked={r.allBustaPaid}
+                            label={`Busta pagata ${r.displayName}`}
+                            onChange={(checked) => onToggleMemberBustaPaid(r, checked)}
+                          />
+                        </label>
+                      ))}
                   </div>
                 </div>
               </div>
@@ -943,29 +962,37 @@ export function StaffEventDetail({
                         Dati (€)
                       </span>
                       <div className="flex items-center gap-1">
-                        <NumericCellInput
-                          value={cp.row.paid_cash}
-                          onCommit={(v) => onUpdatePresale(cp.row.id, { paid_cash: v })}
-                          ariaLabel="Soldi dati"
-                          className="flex-1"
-                        />
-                        {cp.mancanti > 0.01 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdatePresale(cp.row.id, {
-                                paid_cash: Math.max(0, cp.row.scarico + cp.row.note_amount),
-                              })
-                            }
-                            aria-label="Salda"
-                            className="flex h-[38px] w-9 shrink-0 items-center justify-center rounded-[8px] apple-press cursor-pointer"
-                            style={{
-                              backgroundColor: 'var(--status-green-bg)',
-                              color: 'var(--status-green)',
-                            }}
-                          >
-                            <Check className="h-4 w-4" aria-hidden="true" />
-                          </button>
+                        {isOwnReferentRow(cp.row.staff_member_id) ? (
+                          <span className="text-[13px] font-medium tabular-nums">
+                            {formatEur(cp.row.paid_cash)}
+                          </span>
+                        ) : (
+                          <>
+                            <NumericCellInput
+                              value={cp.row.paid_cash}
+                              onCommit={(v) => onUpdatePresale(cp.row.id, { paid_cash: v })}
+                              ariaLabel="Soldi dati"
+                              className="flex-1"
+                            />
+                            {cp.mancanti > 0.01 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdatePresale(cp.row.id, {
+                                    paid_cash: Math.max(0, cp.row.scarico + cp.row.note_amount),
+                                  })
+                                }
+                                aria-label="Salda"
+                                className="flex h-[38px] w-9 shrink-0 items-center justify-center rounded-[8px] apple-press cursor-pointer"
+                                style={{
+                                  backgroundColor: 'var(--status-green-bg)',
+                                  color: 'var(--status-green)',
+                                }}
+                              >
+                                <Check className="h-4 w-4" aria-hidden="true" />
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -1079,30 +1106,38 @@ export function StaffEventDetail({
                       </td>
                       <td className="py-2 px-1.5">
                         <div className="flex items-center gap-1">
-                          <NumericCellInput
-                            value={cp.row.paid_cash}
-                            onCommit={(v) => onUpdatePresale(cp.row.id, { paid_cash: v })}
-                            ariaLabel="Dati"
-                            className="flex-1"
-                          />
-                          {cp.mancanti > 0.01 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onUpdatePresale(cp.row.id, {
-                                  paid_cash: Math.max(0, cp.row.scarico + cp.row.note_amount),
-                                })
-                              }
-                              title="Segna tutto ricevuto"
-                              aria-label="Salda"
-                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] apple-press cursor-pointer"
-                              style={{
-                                backgroundColor: 'var(--status-green-bg)',
-                                color: 'var(--status-green)',
-                              }}
-                            >
-                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
+                          {isOwnReferentRow(cp.row.staff_member_id) ? (
+                            <span className="text-[12px] font-medium tabular-nums">
+                              {formatEur(cp.row.paid_cash)}
+                            </span>
+                          ) : (
+                            <>
+                              <NumericCellInput
+                                value={cp.row.paid_cash}
+                                onCommit={(v) => onUpdatePresale(cp.row.id, { paid_cash: v })}
+                                ariaLabel="Dati"
+                                className="flex-1"
+                              />
+                              {cp.mancanti > 0.01 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdatePresale(cp.row.id, {
+                                      paid_cash: Math.max(0, cp.row.scarico + cp.row.note_amount),
+                                    })
+                                  }
+                                  title="Segna tutto ricevuto"
+                                  aria-label="Salda"
+                                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] apple-press cursor-pointer"
+                                  style={{
+                                    backgroundColor: 'var(--status-green-bg)',
+                                    color: 'var(--status-green)',
+                                  }}
+                                >
+                                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       </td>
@@ -1387,7 +1422,7 @@ export function StaffEventDetail({
                               ariaLabel="Soldi dati tavolo"
                               className="w-[92px]"
                             />
-                            {ct.mancanti > 0.01 ? (
+                            {!isOwnReferentRow(ct.row.staff_member_id) && ct.mancanti > 0.01 ? (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1625,28 +1660,36 @@ export function StaffEventDetail({
                             </div>
                           ) : (
                             <div className="flex items-center gap-1">
-                              <NumericCellInput
-                                value={ct.row.paid_cash}
-                                onCommit={(v) => onUpdateTable(ct.row.id, { paid_cash: v })}
-                                ariaLabel="Dati"
-                                className="flex-1"
-                              />
-                              {ct.mancanti > 0.01 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onUpdateTable(ct.row.id, { paid_cash: ct.scaricoApplied })
-                                  }
-                                  title="Segna tutto ricevuto"
-                                  aria-label="Salda"
-                                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] apple-press cursor-pointer"
-                                  style={{
-                                    backgroundColor: 'var(--status-green-bg)',
-                                    color: 'var(--status-green)',
-                                  }}
-                                >
-                                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                                </button>
+                              {isOwnReferentRow(ct.row.staff_member_id) ? (
+                                <span className="text-[12px] font-medium tabular-nums">
+                                  {formatEur(ct.row.paid_cash)}
+                                </span>
+                              ) : (
+                                <>
+                                  <NumericCellInput
+                                    value={ct.row.paid_cash}
+                                    onCommit={(v) => onUpdateTable(ct.row.id, { paid_cash: v })}
+                                    ariaLabel="Dati"
+                                    className="flex-1"
+                                  />
+                                  {ct.mancanti > 0.01 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onUpdateTable(ct.row.id, { paid_cash: ct.scaricoApplied })
+                                      }
+                                      title="Segna tutto ricevuto"
+                                      aria-label="Salda"
+                                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] apple-press cursor-pointer"
+                                      style={{
+                                        backgroundColor: 'var(--status-green-bg)',
+                                        color: 'var(--status-green)',
+                                      }}
+                                    >
+                                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </>
                               )}
                             </div>
                           )}

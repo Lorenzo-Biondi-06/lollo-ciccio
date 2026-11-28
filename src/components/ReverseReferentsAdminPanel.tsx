@@ -5,19 +5,24 @@ import {
   Check,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Eye,
   KeyRound,
   ListChecks,
   MapPin,
   Pencil,
   Plus,
+  RefreshCw,
   RotateCcw,
+  Search,
   ShieldAlert,
   Sparkles,
   Trash2,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { AppleModal, AppleSwitch, SegmentedControl } from './ui/AppleControls';
 import { formatDateDayMonth } from '../lib/format';
 import type { useReverseReferentsAdmin } from '../hooks/useReverseReferentsAdmin';
@@ -48,6 +53,19 @@ function getInitials(name: string): string {
   if (parts.length === 0) return 'RV';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function generateRandomPin(): string {
+  const arr = new Uint32Array(1);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(arr);
+    return String(100000 + (arr[0] % 900000));
+  }
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+function getMemberDisplayName(member: StaffMember): string {
+  return member.nickname?.trim() || member.full_name.trim();
 }
 
 const CATEGORY_META: Record<ReverseTaskCategory, { label: string; bg: string; color: string }> = {
@@ -86,11 +104,17 @@ export function ReverseReferentsAdminPanel({
   const [refName, setRefName] = useState('');
   const [refPin, setRefPin] = useState('');
   const [refMemberId, setRefMemberId] = useState<string>('');
+  const [prSearch, setPrSearch] = useState('');
   const [refColor, setRefColor] = useState(AVATAR_COLORS[0]);
   const [refVenueIds, setRefVenueIds] = useState<string[]>([]);
   const [refAuditRate, setRefAuditRate] = useState(25);
   const [refActive, setRefActive] = useState(true);
   const [refSaving, setRefSaving] = useState(false);
+  const [createdCreds, setCreatedCreds] = useState<{
+    displayName: string;
+    pin: string;
+    isReset?: boolean;
+  } | null>(null);
 
   // Task Modal State
   const [taskModalOpen, setTaskModalOpen] = useState(false);
@@ -128,11 +152,38 @@ export function ReverseReferentsAdminPanel({
     return m;
   }, [venues]);
 
+  const existingReferentMemberIds = useMemo(() => {
+    const s = new Set<string>();
+    for (const r of admin.referents) {
+      if (r.staff_member_id) s.add(r.staff_member_id);
+    }
+    return s;
+  }, [admin.referents]);
+
+  const searchableMembers = useMemo(() => {
+    const q = prSearch.trim().toLowerCase();
+    return members
+      .filter((m) => !m.is_self)
+      .filter((m) => {
+        if (!q) return true;
+        if (m.full_name.toLowerCase().includes(q)) return true;
+        if (m.nickname && m.nickname.toLowerCase().includes(q)) return true;
+        if (Array.isArray(m.aliases) && m.aliases.some((a) => a.toLowerCase().includes(q))) {
+          return true;
+        }
+        return false;
+      })
+      .sort((a, b) => getMemberDisplayName(a).localeCompare(getMemberDisplayName(b), 'it'));
+  }, [members, prSearch]);
+
+  const selectedMember = refMemberId ? membersById.get(refMemberId) || null : null;
+
   const openCreateReferent = () => {
     setEditingRef(null);
     setRefName('');
-    setRefPin('');
+    setRefPin(generateRandomPin());
     setRefMemberId('');
+    setPrSearch('');
     setRefColor(AVATAR_COLORS[admin.referents.length % AVATAR_COLORS.length]);
     setRefVenueIds(activeVenues.map((v) => v.id));
     setRefAuditRate(25);
@@ -145,6 +196,7 @@ export function ReverseReferentsAdminPanel({
     setRefName(ref.display_name);
     setRefPin('');
     setRefMemberId(ref.staff_member_id || '');
+    setPrSearch('');
     setRefColor(ref.color || AVATAR_COLORS[0]);
     setRefVenueIds(ref.assigned_venue_ids || []);
     setRefAuditRate(Math.round((ref.audit_sample_rate ?? 0.25) * 100));
@@ -159,34 +211,56 @@ export function ReverseReferentsAdminPanel({
   };
 
   const handleSaveReferent = async () => {
-    if (!refName.trim()) return;
     setRefSaving(true);
     try {
       if (editingRef) {
+        const finalName = refName.trim() || editingRef.display_name;
+        const nextPin = refPin.trim();
         const ok = await admin.updateReferent({
           id: editingRef.id,
-          display_name: refName.trim(),
-          pin: refPin.trim() || undefined,
+          display_name: finalName,
+          pin: nextPin || undefined,
           staff_member_id: refMemberId || null,
           color: refColor,
           assigned_venue_ids: refVenueIds,
           audit_sample_rate: Math.min(1, Math.max(0, refAuditRate / 100)),
           is_active: refActive,
         });
-        if (ok) setRefModalOpen(false);
+        if (ok) {
+          setRefModalOpen(false);
+          if (nextPin) {
+            setCreatedCreds({ displayName: finalName, pin: nextPin, isReset: true });
+          }
+        }
       } else {
+        if (!selectedMember) return;
+        const autoName = getMemberDisplayName(selectedMember);
+        const pinToUse = refPin.trim() || generateRandomPin();
         const created = await admin.createReferent({
-          display_name: refName.trim(),
-          pin: refPin.trim(),
-          staff_member_id: refMemberId || null,
+          display_name: autoName,
+          pin: pinToUse,
+          staff_member_id: selectedMember.id,
           color: refColor,
           assigned_venue_ids: refVenueIds,
           audit_sample_rate: Math.min(1, Math.max(0, refAuditRate / 100)),
         });
-        if (created) setRefModalOpen(false);
+        if (created) {
+          setRefModalOpen(false);
+          setCreatedCreds({ displayName: autoName, pin: pinToUse });
+        }
       }
     } finally {
       setRefSaving(false);
+    }
+  };
+
+  const copyCredentialsMessage = async (displayName: string, pin: string) => {
+    const msg = `Ciao ${displayName}! Ecco l’accesso al Portale Referenti Reverse:\n🔗 https://lorenzo-biondi-06.github.io/lollo-ciccio/\n👤 Seleziona "Referenti Reverse" → ${displayName}\n🔑 PIN: ${pin}`;
+    try {
+      await navigator.clipboard.writeText(msg);
+      toast.success('Messaggio di accesso copiato!');
+    } catch {
+      toast.error('Impossibile copiare negli appunti');
     }
   };
 
@@ -867,70 +941,265 @@ export function ReverseReferentsAdminPanel({
       <AppleModal
         open={refModalOpen}
         onClose={() => setRefModalOpen(false)}
-        title={editingRef ? `Modifica ${editingRef.display_name}` : 'Nuovo Referente Reverse'}
+        title={editingRef ? `Modifica ${editingRef.display_name}` : 'Scegli PR da rendere Referente'}
       >
         <div className="space-y-4">
-          <div className="space-y-1.5">
-            <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-              Nome referente
-            </label>
-            <input
-              type="text"
-              value={refName}
-              onChange={(e) => setRefName(e.target.value)}
-              placeholder="Es. Marco Rossi"
-              className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
-              style={{
-                backgroundColor: 'var(--bg-surface-secondary)',
-                color: 'var(--ink-primary)',
-              }}
-            />
-          </div>
+          {!editingRef ? (
+            /* FAST CREATE MODE: Searchable PR Picker + Auto-Generated PIN */
+            <>
+              <div className="space-y-2">
+                <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                  Seleziona un PR dallo staff Reverse
+                </label>
 
-          <div className="space-y-1.5">
-            <label className="text-[12px] font-semibold flex items-center gap-1.5" style={{ color: 'var(--ink-secondary)' }}>
-              <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-              {editingRef ? 'Nuovo PIN a 6 cifre (lascia vuoto per non cambiarlo)' : 'PIN di accesso (6 cifre)'}
-            </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              value={refPin}
-              onChange={(e) => setRefPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder="Es. 123456"
-              className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] tabular-nums tracking-[0.2em] outline-none"
-              style={{
-                backgroundColor: 'var(--bg-surface-secondary)',
-                color: 'var(--ink-primary)',
-              }}
-            />
-          </div>
+                {selectedMember ? (
+                  <div
+                    className="flex items-center justify-between gap-2 rounded-[13px] p-3"
+                    style={{
+                      backgroundColor: 'var(--accent-subtle)',
+                      border: '1px solid var(--accent)',
+                    }}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[12px] font-bold text-white"
+                        style={{ backgroundColor: refColor }}
+                      >
+                        {getInitials(getMemberDisplayName(selectedMember))}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[15px] font-bold truncate">
+                          {getMemberDisplayName(selectedMember)}
+                        </div>
+                        {selectedMember.nickname &&
+                          selectedMember.nickname !== selectedMember.full_name && (
+                            <div
+                              className="text-[12px] truncate"
+                              style={{ color: 'var(--ink-secondary)' }}
+                            >
+                              {selectedMember.full_name}
+                            </div>
+                          )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setRefMemberId('')}
+                      className="shrink-0 rounded-full px-2.5 py-1 text-[12px] font-semibold cursor-pointer apple-press"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        color: 'var(--ink-primary)',
+                      }}
+                    >
+                      Cambia PR
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div
+                      className="flex items-center gap-2 rounded-[11px] px-3 py-2"
+                      style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
+                    >
+                      <Search
+                        className="h-4 w-4 shrink-0"
+                        style={{ color: 'var(--ink-tertiary)' }}
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="text"
+                        value={prSearch}
+                        onChange={(e) => setPrSearch(e.target.value)}
+                        placeholder="Cerca PR per nome o soprannome (es. Cristo)…"
+                        className="w-full bg-transparent text-[16px] md:text-[14px] outline-none"
+                        style={{ color: 'var(--ink-primary)' }}
+                      />
+                      {prSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setPrSearch('')}
+                          aria-label="Cancella ricerca"
+                          className="p-0.5 cursor-pointer"
+                          style={{ color: 'var(--ink-tertiary)' }}
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
 
-          <div className="space-y-1.5">
-            <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-              Collega a PR Reverse (per buste e statistiche personali)
-            </label>
-            <select
-              value={refMemberId}
-              onChange={(e) => setRefMemberId(e.target.value)}
-              className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
-              style={{
-                backgroundColor: 'var(--bg-surface-secondary)',
-                color: 'var(--ink-primary)',
-              }}
-            >
-              <option value="">— Seleziona PR dallo staff Reverse —</option>
-              {members
-                .filter((m) => !m.is_self)
-                .map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.full_name}
-                    {m.nickname ? ` (${m.nickname})` : ''}
-                  </option>
-                ))}
-            </select>
-          </div>
+                    <div
+                      className="max-h-[210px] overflow-y-auto rounded-[12px] p-1 space-y-1"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-secondary)',
+                      }}
+                    >
+                      {searchableMembers.length === 0 ? (
+                        <div
+                          className="py-5 text-center text-[13px]"
+                          style={{ color: 'var(--ink-tertiary)' }}
+                        >
+                          Nessun PR trovato per “{prSearch}”
+                        </div>
+                      ) : (
+                        searchableMembers.map((m) => {
+                          const alreadyRef = existingReferentMemberIds.has(m.id);
+                          const label = getMemberDisplayName(m);
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              disabled={alreadyRef}
+                              onClick={() => setRefMemberId(m.id)}
+                              className="w-full flex items-center justify-between gap-2 rounded-[9px] px-3 py-2 text-left transition-colors apple-press cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed hover:bg-[var(--bg-surface)]"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[14px] font-semibold truncate">{label}</div>
+                                {m.nickname && m.nickname !== m.full_name && (
+                                  <div
+                                    className="text-[11px] truncate"
+                                    style={{ color: 'var(--ink-secondary)' }}
+                                  >
+                                    {m.full_name}
+                                  </div>
+                                )}
+                              </div>
+                              {alreadyRef ? (
+                                <span
+                                  className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                  style={{
+                                    backgroundColor: 'var(--status-green-bg)',
+                                    color: 'var(--status-green)',
+                                  }}
+                                >
+                                  Già referente
+                                </span>
+                              ) : (
+                                <span
+                                  className="shrink-0 text-[12px] font-semibold"
+                                  style={{ color: 'var(--accent)' }}
+                                >
+                                  Seleziona
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Auto-Generated PIN Display */}
+              <div
+                className="rounded-[13px] p-3.5 flex items-center justify-between gap-3"
+                style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
+              >
+                <div>
+                  <div
+                    className="text-[11px] font-semibold flex items-center gap-1"
+                    style={{ color: 'var(--ink-secondary)' }}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                    PIN generato automaticamente
+                  </div>
+                  <div className="mt-0.5 text-[22px] font-bold tracking-[0.22em] tabular-nums">
+                    {refPin}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRefPin(generateRandomPin())}
+                  className="inline-flex items-center gap-1.5 rounded-[10px] px-3 py-2 text-[12px] font-semibold apple-press cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--ink-primary)',
+                    boxShadow: 'var(--shadow-card)',
+                  }}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Rigenera
+                </button>
+              </div>
+            </>
+          ) : (
+            /* EDIT MODE */
+            <>
+              <div className="space-y-1.5">
+                <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                  Nome visualizzato
+                </label>
+                <input
+                  type="text"
+                  value={refName}
+                  onChange={(e) => setRefName(e.target.value)}
+                  className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-secondary)',
+                    color: 'var(--ink-primary)',
+                  }}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label
+                    className="text-[12px] font-semibold flex items-center gap-1.5"
+                    style={{ color: 'var(--ink-secondary)' }}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                    Reimposta PIN (opzionale)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setRefPin(generateRandomPin())}
+                    className="inline-flex items-center gap-1 text-[12px] font-semibold cursor-pointer"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                    Genera nuovo PIN
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={refPin}
+                  onChange={(e) => setRefPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Lascia vuoto per mantenere l’attuale"
+                  className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] tabular-nums tracking-[0.2em] outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-secondary)',
+                    color: 'var(--ink-primary)',
+                  }}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                  PR Reverse collegato
+                </label>
+                <select
+                  value={refMemberId}
+                  onChange={(e) => setRefMemberId(e.target.value)}
+                  className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-secondary)',
+                    color: 'var(--ink-primary)',
+                  }}
+                >
+                  <option value="">— Seleziona PR dallo staff Reverse —</option>
+                  {members
+                    .filter((m) => !m.is_self)
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {getMemberDisplayName(m)}
+                        {m.nickname && m.nickname !== m.full_name ? ` (${m.full_name})` : ''}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </>
+          )}
 
           {/* Assigned Venues */}
           <div className="space-y-1.5">
@@ -1031,17 +1300,87 @@ export function ReverseReferentsAdminPanel({
             <button
               type="button"
               disabled={
-                refSaving || !refName.trim() || (!editingRef && refPin.trim().length !== 6)
+                refSaving ||
+                (!editingRef && !selectedMember) ||
+                (Boolean(editingRef) && !refName.trim())
               }
               onClick={handleSaveReferent}
               className="inline-flex items-center gap-1.5 rounded-[11px] px-4 py-2.5 text-[14px] font-semibold text-white apple-press cursor-pointer disabled:opacity-50"
               style={{ backgroundColor: 'var(--accent)' }}
             >
               <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
-              {refSaving ? 'Salvataggio…' : editingRef ? 'Salva modifiche' : 'Crea account'}
+              {refSaving
+                ? 'Salvataggio…'
+                : editingRef
+                  ? 'Salva modifiche'
+                  : selectedMember
+                    ? `Rendi referente ${getMemberDisplayName(selectedMember)}`
+                    : 'Seleziona un PR'}
             </button>
           </div>
         </div>
+      </AppleModal>
+
+      {/* MODAL: SHOW GENERATED PIN & COPY WHATSAPP INVITE */}
+      <AppleModal
+        open={Boolean(createdCreds)}
+        onClose={() => setCreatedCreds(null)}
+        title={
+          createdCreds?.isReset
+            ? `Nuovo PIN per ${createdCreds.displayName}`
+            : `${createdCreds?.displayName || 'Referente'} è ora Referente!`
+        }
+      >
+        {createdCreds && (
+          <div className="space-y-4">
+            <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+              Condividi questo PIN con <strong>{createdCreds.displayName}</strong>: dopo il primo
+              accesso potrà attivare Face ID o Impronta sul proprio telefono.
+            </p>
+
+            <div
+              className="rounded-[14px] p-4 text-center space-y-1"
+              style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
+            >
+              <div className="text-[11px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                PIN DI ACCESSO (6 CIFRE)
+              </div>
+              <div className="text-[32px] font-bold tracking-[0.26em] tabular-nums">
+                {createdCreds.pin}
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={() => copyCredentialsMessage(createdCreds.displayName, createdCreds.pin)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-[11px] px-4 py-2.5 text-[14px] font-semibold text-white apple-press cursor-pointer"
+                style={{ backgroundColor: '#34C759' }}
+              >
+                <Copy className="h-4 w-4" aria-hidden="true" />
+                Copia messaggio WhatsApp
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(createdCreds.pin);
+                    toast.success('PIN copiato!');
+                  } catch {
+                    toast.error('Impossibile copiare');
+                  }
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-[11px] px-4 py-2.5 text-[14px] font-semibold apple-press cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--bg-surface-secondary)',
+                  color: 'var(--ink-primary)',
+                }}
+              >
+                Copia solo PIN
+              </button>
+            </div>
+          </div>
+        )}
       </AppleModal>
 
       {/* MODAL: CREATE / EDIT TASK */}

@@ -1,10 +1,12 @@
 import type {
+  StaffCashTransaction,
   StaffCommissionPlan,
   StaffEventPresale,
   StaffEventTable,
   StaffGroup,
   StaffMember,
 } from './staff';
+import type { EventMode } from './index';
 
 export type ReverseTaskCategory = 'lista_pr' | 'compito' | 'avviso';
 export type ReverseTaskPriority = 'bassa' | 'normale' | 'alta';
@@ -59,6 +61,23 @@ export interface ReferentVenue {
   id: string;
   name: string;
   color: string;
+  default_mode?: EventMode;
+  default_lista_cost?: number;
+  is_archived?: boolean;
+}
+
+export interface ReferentEventMeta {
+  id: string;
+  title: string;
+  venue_id: string | null;
+  venue_name: string;
+  event_date: string;
+  mode: EventMode;
+  lista_cost: number;
+  presale_commission: number;
+  notes: string;
+  is_closed: boolean;
+  ticketsms_event_id: number | null;
 }
 
 export interface ReferentReverseEvent {
@@ -107,12 +126,19 @@ export interface ReferentPortalProfile {
 export interface ReferentPortalData {
   profile: ReferentPortalProfile;
   venues: ReferentVenue[];
+  quick_table_prices?: number[];
   reverse_events: ReferentReverseEvent[];
+  events?: ReferentEventMeta[];
   my_staff_group: StaffGroup | null;
   my_member: StaffMember | null;
   my_plan: StaffCommissionPlan | null;
   my_presales: StaffEventPresale[];
   my_tables: StaffEventTable[];
+  staff_plans?: StaffCommissionPlan[];
+  team_members?: StaffMember[];
+  team_presales?: StaffEventPresale[];
+  team_tables?: StaffEventTable[];
+  team_cash_transactions?: StaffCashTransaction[];
   referents: ReferentLeaderboardPeer[];
   leaderboard_stats: ReferentLeaderboardStat[];
   tasks: ReverseTask[];

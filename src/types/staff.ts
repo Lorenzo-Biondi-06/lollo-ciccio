@@ -28,6 +28,7 @@ export interface StaffCommissionPlan {
 export interface StaffMember {
   id: string;
   owner_promoter_id: 'lollo' | 'ciccio';
+  referent_id?: string | null;
   full_name: string;
   nickname: string;
   aliases: string[];

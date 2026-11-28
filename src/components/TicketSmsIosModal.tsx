@@ -31,11 +31,13 @@ export function TicketSmsIosModal({
   onClose,
   syncStatus,
   onRefreshNow,
+  referentName = null,
 }: {
   open: boolean;
   onClose: () => void;
   syncStatus: TicketSmsSyncStatus | null;
   onRefreshNow: () => Promise<void> | void;
+  referentName?: string | null;
 }) {
   const [scriptText, setScriptText] = useState<string | null>(null);
   const [scriptLoading, setScriptLoading] = useState(false);
@@ -113,7 +115,11 @@ export function TicketSmsIosModal({
       open={open}
       onClose={onClose}
       title="Aggiorna TicketSMS"
-      subtitle="Sincronizzazione rapida per Lollo tramite Comando Rapido iOS (senza cookie né PC)"
+      subtitle={
+        referentName
+          ? `Sincronizzazione rapida per ${referentName} tramite Comando Rapido iOS (senza cookie né PC)`
+          : 'Sincronizzazione rapida per Lollo tramite Comando Rapido iOS (senza cookie né PC)'
+      }
       maxWidth="max-w-[520px]"
     >
       <div className="space-y-4">
@@ -166,8 +172,10 @@ export function TicketSmsIosModal({
             Apri TicketSMS su Safari
           </a>
           <p className="text-center text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
-            Su Safari tocca <strong>Condividi</strong> → <strong>Aggiorna TicketSMS</strong>:
-            aggiorna Lollo e Reverse in 2 secondi e ti riporta qui.
+            Su Safari tocca <strong>Condividi</strong> → <strong>Aggiorna TicketSMS</strong>:{' '}
+            {referentName
+              ? 'aggiorna le tue prevendite e i tuoi PR in 2 secondi e ti riporta qui.'
+              : 'aggiorna Lollo e Reverse in 2 secondi e ti riporta qui.'}
           </p>
         </div>
 

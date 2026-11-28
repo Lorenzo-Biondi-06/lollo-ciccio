@@ -361,13 +361,18 @@ function matchStaffMember(rawName: string, members: StaffMemberRow[]): StaffMemb
   return null;
 }
 
-function buildIosShortcutScript(endpointUrl: string, syncKey: string): string {
+function buildIosShortcutScript(
+  endpointUrl: string,
+  syncKey: string,
+  referentId: string | null = null
+): string {
   // Ultra-fast (~1s total) JavaScript for Apple iOS Shortcuts -> "Esegui JavaScript su pagina web"
   // Fetches active events + 2 most recent past events in parallel, downloads ONLY their CSV reports
   // in parallel (no heavy DashEvent HTML needed), and POSTs to Supabase Edge Function!
   return `(function () {
   var ENDPOINT = ${JSON.stringify(endpointUrl)};
   var SYNC_KEY = ${JSON.stringify(syncKey)};
+  var REFERENT_ID = ${JSON.stringify(referentId)};
   var done = false;
   var step = 'init';
   function finish(msg) {
@@ -496,6 +501,8 @@ function buildIosShortcutScript(endpointUrl: string, syncKey: string): string {
     })
     .then(function (enriched) {
       step = 'invio al Gestionale';
+      var payload = { source: 'ios_shortcut', events: enriched };
+      if (REFERENT_ID) payload.referent_id = REFERENT_ID;
       return fetchTimeout(
         ENDPOINT,
         {
@@ -505,7 +512,7 @@ function buildIosShortcutScript(endpointUrl: string, syncKey: string): string {
             'Content-Type': 'application/json',
             'x-sync-key': SYNC_KEY
           },
-          body: JSON.stringify({ source: 'ios_shortcut', events: enriched })
+          body: JSON.stringify(payload)
         },
         5500
       ).then(function (res) {
@@ -577,7 +584,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'Payload JSON non valido' }, 400, origin);
     }
 
-    // Action 1: Return personalized iOS Shortcut JS to authenticated Lollo
+    // Action 1: Return personalized iOS Shortcut JS to authenticated Lollo or active Referent
     if (body.action === 'get_ios_script') {
       const authHeader = req.headers.get('authorization') || '';
       const token = authHeader.replace(/^Bearer\s+/i, '').trim();
@@ -592,16 +599,27 @@ Deno.serve(async (req: Request) => {
       const userEmail = String(userData.user.email || '').toLowerCase();
       const isLollo =
         metaPromoter === 'lollo' || (!metaPromoter && userEmail.startsWith('lollo@'));
+
+      let activeReferentId: string | null = null;
       if (!isLollo) {
-        return jsonResponse(
-          { error: 'Il Comando Rapido TicketSMS è riservato al profilo Lollo' },
-          403,
-          origin
-        );
+        const { data: refRow } = await admin
+          .from('reverse_referents')
+          .select('id,is_active')
+          .eq('user_id', userData.user.id)
+          .eq('is_active', true)
+          .maybeSingle();
+        if (!refRow) {
+          return jsonResponse(
+            { error: 'Il Comando Rapido TicketSMS è riservato a Lollo e ai referenti Reverse' },
+            403,
+            origin
+          );
+        }
+        activeReferentId = String(refRow.id);
       }
 
       const endpointUrl = `${supabaseUrl.replace(/\/$/, '')}/functions/v1/ingest-ticketsms-sync`;
-      const script = buildIosShortcutScript(endpointUrl, ingestSecret);
+      const script = buildIosShortcutScript(endpointUrl, ingestSecret, activeReferentId);
       return jsonResponse(
         {
           ok: true,
@@ -614,10 +632,33 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Action 2: Fast batched ingest for Lollo ONLY (Ciccio's total is entered manually)
+    // Action 2: Fast batched ingest for Lollo or a specific active Referent
     const providedKey = (req.headers.get('x-sync-key') || '').trim();
     if (!providedKey || !timingSafeEqual(providedKey, ingestSecret)) {
       return jsonResponse({ error: 'Chiave sincronizzazione non valida' }, 401, origin);
+    }
+
+    const incomingReferentId =
+      typeof body.referent_id === 'string' && body.referent_id.trim()
+        ? body.referent_id.trim()
+        : null;
+
+    let referentRow: { id: string; staff_member_id: string | null; display_name: string } | null = null;
+    if (incomingReferentId) {
+      const { data: refData } = await admin
+        .from('reverse_referents')
+        .select('id,staff_member_id,display_name,is_active')
+        .eq('id', incomingReferentId)
+        .eq('is_active', true)
+        .maybeSingle();
+      if (!refData) {
+        return jsonResponse({ error: 'Referente non trovato o disattivato' }, 403, origin);
+      }
+      referentRow = {
+        id: String(refData.id),
+        staff_member_id: refData.staff_member_id ? String(refData.staff_member_id) : null,
+        display_name: String(refData.display_name || 'Referente'),
+      };
     }
 
     const incomingEvents: IncomingEvent[] = Array.isArray(body.events) ? body.events : [];
@@ -670,7 +711,7 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // 1. Upsert ticketsms_events + fetch all app metadata IN PARALLEL!
+    // 1. Upsert ticketsms_events (Lollo only) + fetch all app metadata IN PARALLEL!
     const [
       evUpsertRes,
       venuesRes,
@@ -680,7 +721,9 @@ Deno.serve(async (req: Request) => {
       staffMembersRes,
       staffPlansRes,
     ] = await Promise.all([
-      admin.from('ticketsms_events').upsert(rawEventRows, { onConflict: 'event_id' }),
+      referentRow
+        ? Promise.resolve({ error: null })
+        : admin.from('ticketsms_events').upsert(rawEventRows, { onConflict: 'event_id' }),
       admin.from('venues').select('id,name,default_mode,default_lista_cost'),
       admin.from('app_settings').select('*').eq('id', 1).maybeSingle(),
       admin
@@ -690,7 +733,7 @@ Deno.serve(async (req: Request) => {
       admin.from('events').select('id,title,venue_id,venue_name,event_date,ticketsms_event_id'),
       admin
         .from('staff_members')
-        .select('id,full_name,nickname,aliases,is_self,plan_id')
+        .select('id,full_name,nickname,aliases,is_self,plan_id,referent_id')
         .eq('owner_promoter_id', ownerPromoterId),
       admin
         .from('staff_commission_plans')
@@ -885,6 +928,7 @@ Deno.serve(async (req: Request) => {
       string,
       {
         owner_promoter_id: string;
+        referent_id?: string | null;
         full_name: string;
         nickname: string;
         aliases: string[];
@@ -893,6 +937,28 @@ Deno.serve(async (req: Request) => {
         is_active: boolean;
       }
     >();
+
+    const resolveMemberForSync = (prName: string) => {
+      const lower = prName.trim().toLowerCase();
+      if (referentRow) {
+        if ((lower === 'io' || lower === 'me') && referentRow.staff_member_id) {
+          const selfRef = staffMembers.find(
+            (m) => String(m.id) === referentRow!.staff_member_id
+          );
+          if (selfRef) return selfRef;
+        }
+        const refScoped = staffMembers.filter(
+          (m) => String((m as Record<string, unknown>).referent_id || '') === referentRow!.id
+        );
+        const hitRef = matchStaffMember(prName, refScoped);
+        if (hitRef) return hitRef;
+        const unowned = staffMembers.filter(
+          (m) => !(m as Record<string, unknown>).referent_id && !m.is_self
+        );
+        return matchStaffMember(prName, unowned);
+      }
+      return matchStaffMember(prName, staffMembers);
+    };
 
     const perEventBuckets = new Map<
       string,
@@ -906,8 +972,8 @@ Deno.serve(async (req: Request) => {
       const totRev = round2(reportRows.reduce((a, r) => a + r.total_revenue, 0));
       const totOto = round2(reportRows.reduce((a, r) => a + r.one_to_one_revenue, 0));
 
-      // Update ONLY Lollo's row in event_presales (Ciccio's total is entered manually!)
-      if (hasCsv || item.justCreated || item.ev.is_active || totQty > 0) {
+      // Update ONLY Lollo's row in event_presales when Lollo syncs (never when a referent syncs!)
+      if (!referentRow && (hasCsv || item.justCreated || item.ev.is_active || totQty > 0)) {
         lolloPresaleUpserts.push({
           event_id: item.appEventId,
           promoter_id: 'lollo',
@@ -946,16 +1012,21 @@ Deno.serve(async (req: Request) => {
 
       for (const bucket of activeBuckets) {
         const prName = bucket.promoter_name;
-        const member = matchStaffMember(prName, staffMembers);
+        const member = resolveMemberForSync(prName);
         if (!member) {
-          const isSelf = prName.toLowerCase() === 'io' || prName.toLowerCase() === 'me';
+          const isSelf = !referentRow && (prName.toLowerCase() === 'io' || prName.toLowerCase() === 'me');
           const memKey = isSelf ? '__self__' : prName.toLowerCase();
           if (!newMembersToCreate.has(memKey)) {
+            const displayForRefSelf =
+              referentRow && (prName.toLowerCase() === 'io' || prName.toLowerCase() === 'me')
+                ? referentRow.display_name
+                : prName;
             newMembersToCreate.set(memKey, {
               owner_promoter_id: ownerPromoterId,
-              full_name: isSelf ? 'Io (Lollo)' : prName,
-              nickname: isSelf ? 'Io' : prName.split(' ')[0],
-              aliases: isSelf ? ['io'] : [prName.toLowerCase()],
+              ...(referentRow ? { referent_id: referentRow.id } : {}),
+              full_name: isSelf ? 'Io (Lollo)' : displayForRefSelf,
+              nickname: isSelf ? 'Io' : displayForRefSelf.split(' ')[0],
+              aliases: isSelf ? ['io'] : [displayForRefSelf.toLowerCase()],
               plan_id: isSelf ? selfPlanId : defaultPlanId,
               is_self: isSelf,
               is_active: true,
@@ -970,7 +1041,7 @@ Deno.serve(async (req: Request) => {
       const { data: createdMembers } = await admin
         .from('staff_members')
         .insert(Array.from(newMembersToCreate.values()))
-        .select('id,full_name,nickname,aliases,is_self,plan_id');
+        .select('id,full_name,nickname,aliases,is_self,plan_id,referent_id');
       for (const cm of createdMembers || []) {
         staffMembers.push(cm as StaffMemberRow);
       }
@@ -985,7 +1056,7 @@ Deno.serve(async (req: Request) => {
 
       for (const bucket of activeBuckets) {
         const prName = bucket.promoter_name;
-        const member = matchStaffMember(prName, staffMembers);
+        const member = resolveMemberForSync(prName);
         const memberId = member ? String(member.id) : null;
 
         const existingRow = existingSp.find(
@@ -1018,6 +1089,7 @@ Deno.serve(async (req: Request) => {
         } else {
           spInserts.push({
             owner_promoter_id: ownerPromoterId,
+            ...(referentRow ? { created_by_referent_id: referentRow.id } : {}),
             event_id: appEventId,
             staff_member_id: memberId,
             promoter_name: prName,
@@ -1036,26 +1108,35 @@ Deno.serve(async (req: Request) => {
         `${createdEvents} nuov${createdEvents === 1 ? 'a' : 'e'} serat${createdEvents === 1 ? 'a' : 'e'} creat${createdEvents === 1 ? 'a' : 'e'}`
       );
     }
-    msgParts.push(`${lolloPresaleUpserts.length} prevendite aggiornate`);
+    if (referentRow) {
+      msgParts.push(`${spInserts.length + spUpdates.length} righe PR aggiornate`);
+    } else {
+      msgParts.push(`${lolloPresaleUpserts.length} prevendite aggiornate`);
+    }
     const summaryMessage = `${msgParts.join(', ')}.`;
 
     // 5. Execute ALL remaining DB writes IN PARALLEL!
     const finalWrites: PromiseLike<unknown>[] = [
-      ...reportRpcPromises,
+      ...(referentRow ? [] : reportRpcPromises),
       ...spUpdates,
-      admin.from('ticketsms_sync_status').upsert(
-        {
-          id: 1,
-          status: 'ok',
-          events_synced: eventsById.size,
-          message: summaryMessage,
-          synced_at: nowIso,
-        },
-        { onConflict: 'id' }
-      ),
     ];
 
-    if (lolloPresaleUpserts.length > 0) {
+    if (!referentRow) {
+      finalWrites.push(
+        admin.from('ticketsms_sync_status').upsert(
+          {
+            id: 1,
+            status: 'ok',
+            events_synced: eventsById.size,
+            message: summaryMessage,
+            synced_at: nowIso,
+          },
+          { onConflict: 'id' }
+        )
+      );
+    }
+
+    if (!referentRow && lolloPresaleUpserts.length > 0) {
       finalWrites.push(
         admin
           .from('event_presales')

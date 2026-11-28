@@ -109,6 +109,7 @@ export function StaffEventDetail({
   onImportTicketSms,
   onAssignMemberPlan,
   onQuickCreateMember,
+  hideOwnerMargin = false,
 }: {
   event: FullEvent;
   mainSummary: EventSummary | undefined;
@@ -170,6 +171,7 @@ export function StaffEventDetail({
   ) => Promise<void>;
   onAssignMemberPlan: (member: StaffMember, planId: string | null) => Promise<void>;
   onQuickCreateMember: (fullName: string) => Promise<StaffMember | null>;
+  hideOwnerMargin?: boolean;
 }) {
   const [subView, setSubView] = useState<StaffSubView>('rollup');
   const [showImportModal, setShowImportModal] = useState(false);
@@ -464,7 +466,7 @@ export function StaffEventDetail({
             <span className="sm:hidden">Importa</span>
           </button>
 
-          {presalesOutOfSync && (
+          {!hideOwnerMargin && presalesOutOfSync && (
             <button
               type="button"
               onClick={() => {
@@ -515,10 +517,10 @@ export function StaffEventDetail({
         </div>
       </div>
 
-      {/* Hero Staff Financial Strip (4 clean KPIs) */}
+      {/* Hero Staff Financial Strip */}
       <section className="apple-surface rounded-[18px] overflow-hidden mb-5">
         <div
-          className="grid grid-cols-2 lg:grid-cols-4 gap-px"
+          className={`grid grid-cols-2 ${hideOwnerMargin ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-px`}
           style={{ backgroundColor: 'var(--separator)' }}
         >
           <div className="p-3.5 sm:p-4 min-w-0" style={{ backgroundColor: 'var(--bg-surface)' }}>
@@ -583,23 +585,25 @@ export function StaffEventDetail({
             </div>
           </div>
 
-          <div className="p-3.5 sm:p-4 min-w-0" style={{ backgroundColor: 'var(--bg-surface)' }}>
-            <span className="block truncate text-[12px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-              Tuo margine netto
-            </span>
-            <div
-              className="mt-1 text-[20px] sm:text-[26px] font-bold tracking-tight tabular-nums leading-none truncate"
-              style={{
-                color: ownerNetMargin >= 0 ? 'var(--status-green)' : 'var(--status-red)',
-              }}
-            >
-              {formatEur(ownerNetMargin, true)}
+          {!hideOwnerMargin && (
+            <div className="p-3.5 sm:p-4 min-w-0" style={{ backgroundColor: 'var(--bg-surface)' }}>
+              <span className="block truncate text-[12px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                Tuo margine netto
+              </span>
+              <div
+                className="mt-1 text-[20px] sm:text-[26px] font-bold tracking-tight tabular-nums leading-none truncate"
+                style={{
+                  color: ownerNetMargin >= 0 ? 'var(--status-green)' : 'var(--status-red)',
+                }}
+              >
+                {formatEur(ownerNetMargin, true)}
+              </div>
+              <div className="mt-1.5 text-[12px] tabular-nums truncate" style={{ color: 'var(--ink-secondary)' }}>
+                Tua busta{' '}
+                <strong style={{ color: 'var(--accent)' }}>{formatEur(ownerMainBusta, true)}</strong>
+              </div>
             </div>
-            <div className="mt-1.5 text-[12px] tabular-nums truncate" style={{ color: 'var(--ink-secondary)' }}>
-              Tua busta{' '}
-              <strong style={{ color: 'var(--accent)' }}>{formatEur(ownerMainBusta, true)}</strong>
-            </div>
-          </div>
+          )}
         </div>
       </section>
 

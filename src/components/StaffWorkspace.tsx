@@ -302,6 +302,15 @@ export function StaffWorkspace({
   const [memCustomTableTiers, setMemCustomTableTiers] =
     useState<StaffTier[]>(DEFAULT_TABLE_TIERS);
   const [memNotes, setMemNotes] = useState('');
+  const [memReferentId, setMemReferentId] = useState<string>('');
+
+  const referentsById = useMemo(() => {
+    const m = new Map<string, { id: string; display_name: string; color: string }>();
+    for (const r of referentsAdmin?.referents || []) {
+      m.set(r.id, r);
+    }
+    return m;
+  }, [referentsAdmin?.referents]);
 
   const venueColorMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -606,6 +615,7 @@ export function StaffWorkspace({
       setMemCustomPresaleTiers(rules.presaleTiers.map((t) => ({ ...t })));
       setMemCustomTableTiers(rules.tableTiers.map((t) => ({ ...t })));
       setMemNotes(member.notes);
+      setMemReferentId(member.referent_id || '');
     } else {
       setEditingMemberId(null);
       setMemFullName('');
@@ -618,6 +628,7 @@ export function StaffWorkspace({
       setMemCustomPresaleTiers(DEFAULT_PRESALE_TIERS.map((t) => ({ ...t })));
       setMemCustomTableTiers(DEFAULT_TABLE_TIERS.map((t) => ({ ...t })));
       setMemNotes('');
+      setMemReferentId('');
     }
     setMemberModalOpen(true);
   };
@@ -645,6 +656,7 @@ export function StaffWorkspace({
       custom_presale_tiers: memUseCustomTiers ? memCustomPresaleTiers : null,
       custom_table_tiers: memUseCustomTiers ? memCustomTableTiers : null,
       notes: memNotes.trim(),
+      ...(ownerPromoterId === 'lollo' ? { referent_id: memReferentId || null } : {}),
     });
     setMemberModalOpen(false);
   };
@@ -1904,6 +1916,17 @@ export function StaffWorkspace({
                               Capo / Io
                             </span>
                           )}
+                          {member.referent_id && referentsById.get(member.referent_id) && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                              style={{
+                                backgroundColor: `${referentsById.get(member.referent_id)!.color}22`,
+                                color: referentsById.get(member.referent_id)!.color,
+                              }}
+                            >
+                              Di {referentsById.get(member.referent_id)!.display_name}
+                            </span>
+                          )}
                           {hasCustomTiers && (
                             <span
                               className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
@@ -2189,6 +2212,31 @@ export function StaffWorkspace({
                     ))}
                   </select>
                 </div>
+
+                {ownerPromoterId === 'lollo' && referentsAdmin && referentsAdmin.referents.length > 0 && (
+                  <div>
+                    <label
+                      htmlFor="member-referent-select"
+                      className="block text-[12px] font-medium mb-1"
+                      style={{ color: 'var(--ink-secondary)' }}
+                    >
+                      Referente proprietario (chi gestisce questo PR)
+                    </label>
+                    <select
+                      id="member-referent-select"
+                      value={memReferentId}
+                      onChange={(e) => setMemReferentId(e.target.value)}
+                      className="apple-input apple-select w-full rounded-[10px] pl-3 pr-8 py-2 text-[16px] md:text-[14px] cursor-pointer"
+                    >
+                      <option value="">Diretto Lollo (nessun referente)</option>
+                      {referentsAdmin.referents.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.display_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-between gap-3">
                   <div>

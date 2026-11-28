@@ -1,21 +1,24 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
-  BarChart3,
+  Banknote,
+  CalendarDays,
   CheckCircle2,
   CheckSquare,
   Clock,
   Eye,
   Fingerprint,
+  LayoutDashboard,
   LogOut,
   MapPin,
   Moon,
   RefreshCw,
   ScanFace,
+  Search,
   Sun,
-  TrendingUp,
   Trophy,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   Bar,
@@ -26,14 +29,19 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { SegmentedControl } from './ui/AppleControls';
+import { MancantiBadge, SegmentedControl } from './ui/AppleControls';
+import { StaffEventDetail } from './StaffEventDetail';
+import { CashCollectionView } from './CashCollectionView';
+import { TicketSmsIosModal } from './TicketSmsIosModal';
 import { useReferentPortal } from '../hooks/useReferentPortal';
-import { isEventActive } from '../lib/events';
+import { isEventActive, splitActiveAndPastEvents } from '../lib/events';
 import { formatDateDayMonth, formatEur, formatInt } from '../lib/format';
 import type { BiometricCapability } from '../lib/biometrics';
 import type { ReverseTask, ReverseTaskCategory } from '../types/referents';
+import type { FullEvent } from '../types';
 
-type ReferentTab = 'reverse' | 'personal' | 'buste' | 'ranking' | 'tasks';
+type ReferentTab = 'dashboard' | 'events' | 'cash' | 'buste' | 'ranking' | 'tasks';
+type EventListFilter = 'ALL' | 'OPEN_MANCANTI' | 'UNPAID_BUSTA';
 type RankingMode = 'average' | 'total' | 'event';
 type RankingMetric = 'people' | 'presales' | 'tables';
 type BusteFilter = 'UNPAID' | 'PAID' | 'ALL';
@@ -72,9 +80,16 @@ export function ReferentWorkspace({
   onLogout: () => void;
 }) {
   const portal = useReferentPortal(true, previewReferentId);
-  const [activeTab, setActiveTab] = useState<ReferentTab>('reverse');
+  const [activeTab, setActiveTab] = useState<ReferentTab>('dashboard');
 
-  // Tab 1: Numeri Reverse filters
+  // Serate & Raccolta state
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+  const [cashEventId, setCashEventId] = useState<string | null>(null);
+  const [eventSearch, setEventSearch] = useState('');
+  const [eventListFilter, setEventListFilter] = useState<EventListFilter>('ALL');
+  const [ticketSmsModalOpen, setTicketSmsModalOpen] = useState(false);
+
+  // Dashboard: Numeri Reverse filters
   const [reverseVenueFilter, setReverseVenueFilter] = useState<string>('ALL');
   const [reversePeriodFilter, setReversePeriodFilter] = useState<'ALL' | 'ACTIVE' | 'PAST'>('ALL');
 
@@ -386,8 +401,9 @@ export function ReferentWorkspace({
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
   }[] = [
-    { id: 'reverse', label: 'Numeri Reverse', shortLabel: 'Reverse', icon: BarChart3 },
-    { id: 'personal', label: 'Il Mio Andamento', shortLabel: 'Andamento', icon: TrendingUp },
+    { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
+    { id: 'events', label: 'Serate', shortLabel: 'Serate', icon: CalendarDays },
+    { id: 'cash', label: 'Raccolta soldi', shortLabel: 'Raccolta', icon: Banknote },
     { id: 'buste', label: 'Buste & Saldi', shortLabel: 'Buste', icon: Wallet },
     { id: 'ranking', label: 'Classifica', shortLabel: 'Classifica', icon: Trophy },
     {
@@ -398,6 +414,111 @@ export function ReferentWorkspace({
       badge: openTasksCount > 0 ? openTasksCount : undefined,
     },
   ];
+
+  // Serate tab computed data
+  const filteredTeamEvents = useMemo(() => {
+    const q = eventSearch.trim().toLowerCase();
+    return portal.fullEvents.filter((ev) => {
+      if (q && !ev.title.toLowerCase().includes(q) && !ev.venue_name.toLowerCase().includes(q)) {
+        return false;
+      }
+      const ss = portal.staffDataAdapter.summariesByEvent.get(ev.id);
+      if (eventListFilter === 'OPEN_MANCANTI') return Boolean(ss && ss.totalMancanti > 0.01);
+      if (eventListFilter === 'UNPAID_BUSTA') return Boolean(ss && ss.totalBustaUnpaid > 0.01);
+      return true;
+    });
+  }, [portal.fullEvents, eventSearch, eventListFilter, portal.staffDataAdapter.summariesByEvent]);
+
+  const { active: activeTeamEvents, past: pastTeamEvents } = useMemo(
+    () => splitActiveAndPastEvents(filteredTeamEvents),
+    [filteredTeamEvents]
+  );
+
+  const selectedTeamEvent = useMemo(
+    () => (selectedEventId ? portal.fullEvents.find((e) => e.id === selectedEventId) || null : null),
+    [selectedEventId, portal.fullEvents]
+  );
+
+  const venueColorMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const v of venues) m.set(v.name, v.color);
+    return m;
+  }, [venues]);
+
+  const renderTeamEventCard = (ev: FullEvent, isActive: boolean) => {
+    const ss = portal.staffDataAdapter.summariesByEvent.get(ev.id);
+    const hasData = Boolean(ss && (ss.presales.length > 0 || ss.tables.length > 0));
+    const vColor = venueColorMap.get(ev.venue_name) || '#0071E3';
+    return (
+      <button
+        key={ev.id}
+        type="button"
+        onClick={() => setSelectedEventId(ev.id)}
+        className="w-full text-left rounded-[16px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 apple-press cursor-pointer transition-transform"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          boxShadow: 'var(--shadow-card)',
+        }}
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className="h-2 w-2 rounded-full shrink-0"
+              style={{ backgroundColor: vColor }}
+              aria-hidden="true"
+            />
+            <span className="text-[12px] font-semibold tabular-nums" style={{ color: 'var(--accent)' }}>
+              {formatDateDayMonth(ev.event_date)}
+            </span>
+            <span className="text-[12px] truncate" style={{ color: 'var(--ink-secondary)' }}>
+              {ev.venue_name}
+            </span>
+            {isActive && (
+              <span
+                className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                style={{
+                  backgroundColor: 'var(--status-green-bg)',
+                  color: 'var(--status-green)',
+                }}
+              >
+                In corso
+              </span>
+            )}
+          </div>
+          <div className="mt-1 text-[16px] font-semibold truncate">{ev.title}</div>
+          <div className="mt-0.5 text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+            {hasData && ss ? (
+              <>
+                {ss.membersRollup.length} PR · {formatInt(ss.pxPresales)} preve ·{' '}
+                {formatInt(ss.tables.length)} tavoli ({formatInt(ss.pxTables)} px)
+              </>
+            ) : (
+              'Nessuna prevendita o tavolo dei tuoi PR ancora registrato'
+            )}
+          </div>
+        </div>
+
+        {hasData && ss && (
+          <div className="flex items-center gap-3 shrink-0 tabular-nums">
+            <div className="text-right">
+              <div className="text-[10px]" style={{ color: 'var(--ink-tertiary)' }}>
+                Mancanti
+              </div>
+              <MancantiBadge value={ss.totalMancanti} />
+            </div>
+            <div className="text-right min-w-[68px]">
+              <div className="text-[10px]" style={{ color: 'var(--ink-tertiary)' }}>
+                Buste PR
+              </div>
+              <div className="text-[14px] font-bold" style={{ color: 'var(--accent)' }}>
+                {formatEur(ss.totalBusta, true)}
+              </div>
+            </div>
+          </div>
+        )}
+      </button>
+    );
+  };
 
   const isFaceId = bioCap?.platform === 'ios';
   const BioIcon = isFaceId ? ScanFace : Fingerprint;
@@ -676,400 +797,515 @@ export function ReferentWorkspace({
           </div>
         )}
 
+        {/* ================================================================== */}
+        {/* TAB 2 (DETAIL): SERATA SINGOLA (identica a Lollo)                   */}
+        {/* ================================================================== */}
+        {activeTab === 'events' && selectedTeamEvent ? (
+          <StaffEventDetail
+            event={selectedTeamEvent}
+            mainSummary={undefined}
+            ownerPromoterId="lollo"
+            staffGroup={portal.staffDataAdapter.group}
+            staffSummary={portal.staffDataAdapter.getEventSummary(selectedTeamEvent.id)}
+            members={portal.staffDataAdapter.members}
+            plans={portal.staffDataAdapter.plans}
+            memberUsageScore={portal.staffDataAdapter.memberUsageScore}
+            quickTablePrices={data?.quick_table_prices || [150, 200, 250, 300, 350, 400, 500]}
+            canUndo={false}
+            canRedo={false}
+            lastUndoLabel={null}
+            lastRedoLabel={null}
+            onUndo={async () => {}}
+            onRedo={async () => {}}
+            onBack={() => setSelectedEventId(null)}
+            onTriggerTicketSmsSync={
+              previewReferentId ? undefined : async () => setTicketSmsModalOpen(true)
+            }
+            onOpenCashCollection={() => {
+              setCashEventId(selectedTeamEvent.id);
+              setActiveTab('cash');
+            }}
+            onSyncPresalesToMain={async () => {}}
+            onAddPresale={portal.staffDataAdapter.addStaffPresale}
+            onUpdatePresale={portal.staffDataAdapter.updateStaffPresale}
+            onDeletePresale={portal.staffDataAdapter.deleteStaffPresale}
+            onAddTable={portal.staffDataAdapter.addStaffTable}
+            onUpdateTable={portal.staffDataAdapter.updateStaffTable}
+            onDeleteTable={portal.staffDataAdapter.deleteStaffTable}
+            onSettleMemberCash={portal.staffDataAdapter.settleMemberCash}
+            onToggleMemberBustaPaid={portal.staffDataAdapter.toggleMemberBustaPaid}
+            onImportTicketSms={portal.staffDataAdapter.importTicketSmsPresales}
+            onAssignMemberPlan={portal.assignMemberPlan}
+            onQuickCreateMember={portal.quickCreateMember}
+            hideOwnerMargin={true}
+          />
+        ) : activeTab === 'cash' ? (
+          /* ================================================================== */
+          /* TAB 3: RACCOLTA SOLDI (identica a Lollo)                           */
+          /* ================================================================== */
+          <CashCollectionView
+            events={portal.fullEvents}
+            selectedEventId={cashEventId}
+            onSelectEvent={setCashEventId}
+            staffData={portal.staffDataAdapter}
+            venues={portal.venuesList}
+            canUndo={false}
+            lastUndoLabel={null}
+            onUndo={async () => {}}
+            onOpenEventInStaff={(evId) => {
+              setSelectedEventId(evId);
+              setActiveTab('events');
+            }}
+          />
+        ) : (
         <div className="mx-auto max-w-5xl px-4 lg:px-7 py-5 space-y-5">
           {/* ================================================================== */}
-          {/* TAB 1: NUMERI REVERSE (Dashboard Trasparente Staff)                */}
+          {/* TAB 1: DASHBOARD (Andamento personale SOPRA + Numeri Reverse SOTTO)*/}
           {/* ================================================================== */}
-          {activeTab === 'reverse' && (
-            <div className="space-y-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          {activeTab === 'dashboard' && (
+            <div className="space-y-8">
+              {/* --- SEZIONE SOPRA: IL MIO ANDAMENTO (senza elenco serate) --- */}
+              <section className="space-y-4">
                 <div>
-                  <h1 className="text-[22px] font-bold tracking-tight">Numeri Reverse</h1>
+                  <h1 className="text-[22px] font-bold tracking-tight">Dashboard</h1>
                   <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                    Andamento trasparente di tutto lo staff Reverse serata per serata
+                    Il tuo andamento personale sui locali assegnati e i numeri globali Reverse
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    aria-label="Filtra per locale"
-                    value={reverseVenueFilter}
-                    onChange={(e) => setReverseVenueFilter(e.target.value)}
-                    className="rounded-[10px] px-3 py-2 text-[16px] md:text-[13px] font-medium outline-none"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      color: 'var(--ink-primary)',
-                      boxShadow: 'var(--shadow-card)',
-                    }}
+                {/* Assigned Venues Info Pill */}
+                <div
+                  className="rounded-[14px] p-3.5 flex flex-wrap items-center gap-2 text-[12px]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    boxShadow: 'var(--shadow-card)',
+                  }}
+                >
+                  <span
+                    className="inline-flex items-center gap-1.5 font-semibold"
+                    style={{ color: 'var(--ink-secondary)' }}
                   >
-                    <option value="ALL">Tutti i locali</option>
-                    {venues.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name}
-                      </option>
-                    ))}
-                  </select>
-
-                  <SegmentedControl
-                    size="sm"
-                    value={reversePeriodFilter}
-                    onChange={setReversePeriodFilter}
-                    options={[
-                      { value: 'ALL', label: 'Tutte' },
-                      { value: 'ACTIVE', label: 'Attive' },
-                      { value: 'PAST', label: 'Passate' },
-                    ]}
-                  />
+                    <MapPin className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                    Locali inclusi nelle tue medie:
+                  </span>
+                  {assignedVenueSet.size > 0 ? (
+                    Array.from(assignedVenueSet).map((vid) => (
+                      <span
+                        key={vid}
+                        className="rounded-full px-2.5 py-0.5 font-semibold"
+                        style={{
+                          backgroundColor: 'var(--accent-subtle)',
+                          color: 'var(--accent)',
+                        }}
+                      >
+                        {venuesById.get(vid)?.name || 'Locale'}
+                      </span>
+                    ))
+                  ) : (
+                    <span style={{ color: 'var(--ink-primary)' }}>Tutti i locali Reverse</span>
+                  )}
                 </div>
-              </div>
 
-              {/* KPI Grid */}
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                {[
-                  {
-                    label: 'Persone totali',
-                    value: formatInt(reverseTotals.people),
-                    sub: `${reverseTotals.count} serate`,
-                  },
-                  {
-                    label: 'Prevendite',
-                    value: formatInt(reverseTotals.presales),
-                    sub: 'Ingressi TicketSMS / staff',
-                  },
-                  {
-                    label: 'Tavoli',
-                    value: formatInt(reverseTotals.tables),
-                    sub: `${formatInt(reverseTotals.tablePx)} persone ai tavoli`,
-                  },
-                  {
-                    label: 'Media / serata',
-                    value: String(reverseTotals.avgPeople),
-                    sub: 'Persone medie Reverse',
-                  },
-                ].map((kpi) => (
+                {!data?.my_member ? (
                   <div
-                    key={kpi.label}
-                    className="rounded-[16px] p-4"
+                    className="rounded-[16px] p-6 text-center text-[14px]"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
+                      color: 'var(--ink-secondary)',
                       boxShadow: 'var(--shadow-card)',
                     }}
                   >
-                    <div className="text-[12px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                      {kpi.label}
-                    </div>
-                    <div className="mt-1 text-[24px] font-bold tracking-tight tabular-nums">
-                      {kpi.value}
-                    </div>
-                    <div className="mt-0.5 text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
-                      {kpi.sub}
-                    </div>
+                    Il tuo account non è ancora collegato a un profilo PR su Reverse. Chiedi a
+                    Lorenzo di collegarlo dalle impostazioni Referenti.
                   </div>
-                ))}
-              </div>
-
-              {/* Chart */}
-              {reverseChartData.length > 0 && (
-                <div
-                  className="rounded-[16px] p-4"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    boxShadow: 'var(--shadow-card)',
-                  }}
-                >
-                  <div className="mb-3 flex items-center justify-between">
-                    <h2 className="text-[14px] font-semibold">Ultime serate Reverse</h2>
-                    <span className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
-                      Prevendite + Persone tavoli
-                    </span>
-                  </div>
-                  <div className="h-[210px] w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={reverseChartData} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--separator)" vertical={false} />
-                        <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }} />
-                        <YAxis tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }} />
-                        <Tooltip
-                          contentStyle={{
-                            backgroundColor: 'var(--bg-surface)',
-                            border: '0.5px solid var(--separator)',
-                            borderRadius: '12px',
-                            fontSize: '12px',
-                          }}
-                          labelFormatter={(_label, payload) =>
-                            payload?.[0]?.payload?.fullTitle || ''
-                          }
-                        />
-                        <Bar dataKey="Prevendite" stackId="a" fill="#0071E3" radius={[0, 0, 4, 4]} />
-                        <Bar dataKey="Persone Tavoli" stackId="a" fill="#5856D6" radius={[4, 4, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-              )}
-
-              {/* Event List */}
-              <div className="space-y-2">
-                {filteredReverseEvents.map((ev) => {
-                  const active = isEventActive({ event_date: ev.event_date });
-                  return (
-                    <div
-                      key={ev.id}
-                      className="rounded-[15px] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
-                      style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        boxShadow: 'var(--shadow-card)',
-                      }}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[12px] font-semibold tabular-nums" style={{ color: 'var(--accent)' }}>
-                            {formatDateDayMonth(ev.event_date)}
-                          </span>
-                          <span className="text-[12px] truncate" style={{ color: 'var(--ink-secondary)' }}>
-                            {ev.venue_name}
-                          </span>
-                          {active && (
-                            <span
-                              className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                              style={{
-                                backgroundColor: 'var(--status-green-bg)',
-                                color: 'var(--status-green)',
-                              }}
-                            >
-                              In corso
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-0.5 text-[15px] font-semibold truncate">{ev.title}</div>
-                      </div>
-
-                      <div className="flex items-center gap-4 tabular-nums">
-                        <div className="text-right">
-                          <div className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
-                            Preve
-                          </div>
-                          <div className="text-[14px] font-semibold">
-                            {formatInt(ev.reverse_presales_qty)}
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <div className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
-                            Tavoli
-                          </div>
-                          <div className="text-[14px] font-semibold">
-                            {formatInt(ev.reverse_tables_count)}
-                            <span className="text-[11px] font-normal" style={{ color: 'var(--ink-tertiary)' }}>
-                              {' '}({formatInt(ev.reverse_table_px)} px)
-                            </span>
-                          </div>
-                        </div>
-                        <div className="text-right min-w-[54px]">
-                          <div className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
-                            Totale
-                          </div>
-                          <div className="text-[16px] font-bold" style={{ color: 'var(--accent)' }}>
-                            {formatInt(ev.reverse_total_people)}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* ================================================================== */}
-          {/* TAB 2: IL MIO ANDAMENTO (Personal Stats + Assigned Venues Rule)    */}
-          {/* ================================================================== */}
-          {activeTab === 'personal' && (
-            <div className="space-y-4">
-              <div>
-                <h1 className="text-[22px] font-bold tracking-tight">Il Mio Andamento</h1>
-                <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                  I tuoi numeri personali calcolati esclusivamente sui locali in cui lavori
-                </p>
-              </div>
-
-              {/* Assigned Venues Info Pill */}
-              <div
-                className="rounded-[14px] p-3.5 flex flex-wrap items-center gap-2 text-[12px]"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  boxShadow: 'var(--shadow-card)',
-                }}
-              >
-                <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-                  <MapPin className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-                  Locali inclusi nelle tue medie:
-                </span>
-                {assignedVenueSet.size > 0 ? (
-                  Array.from(assignedVenueSet).map((vid) => (
-                    <span
-                      key={vid}
-                      className="rounded-full px-2.5 py-0.5 font-semibold"
-                      style={{
-                        backgroundColor: 'var(--accent-subtle)',
-                        color: 'var(--accent)',
-                      }}
-                    >
-                      {venuesById.get(vid)?.name || 'Locale'}
-                    </span>
-                  ))
                 ) : (
-                  <span style={{ color: 'var(--ink-primary)' }}>Tutti i locali Reverse</span>
-                )}
-              </div>
+                  <>
+                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                      {[
+                        {
+                          label: 'Media persone / serata',
+                          value: String(myPersonalKpis.avgPeople),
+                          sub: `Su ${myPersonalKpis.nights} serate dei tuoi locali`,
+                          accent: true,
+                        },
+                        {
+                          label: 'Media preve / serata',
+                          value: String(myPersonalKpis.avgPresales),
+                          sub: `${formatInt(myPersonalKpis.presales)} preve totali`,
+                        },
+                        {
+                          label: 'Persone totali',
+                          value: formatInt(myPersonalKpis.people),
+                          sub: 'Prevendite + coperti tavoli',
+                        },
+                        {
+                          label: 'Tavoli portati',
+                          value: formatInt(myPersonalKpis.tables),
+                          sub: `${formatInt(myPersonalKpis.tablePx)} persone ai tavoli`,
+                        },
+                      ].map((kpi) => (
+                        <div
+                          key={kpi.label}
+                          className="rounded-[16px] p-4"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            boxShadow: 'var(--shadow-card)',
+                          }}
+                        >
+                          <div className="text-[12px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                            {kpi.label}
+                          </div>
+                          <div
+                            className="mt-1 text-[24px] font-bold tracking-tight tabular-nums"
+                            style={{ color: kpi.accent ? 'var(--accent)' : 'var(--ink-primary)' }}
+                          >
+                            {kpi.value}
+                          </div>
+                          <div className="mt-0.5 text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
+                            {kpi.sub}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
 
-              {!data?.my_member ? (
-                <div
-                  className="rounded-[16px] p-6 text-center text-[14px]"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    color: 'var(--ink-secondary)',
-                    boxShadow: 'var(--shadow-card)',
-                  }}
-                >
-                  Il tuo account non è ancora collegato a un profilo PR su Reverse. Chiedi a
-                  Lorenzo di collegarlo dalle impostazioni Referenti.
-                </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                    {[
-                      {
-                        label: 'Media persone / serata',
-                        value: String(myPersonalKpis.avgPeople),
-                        sub: `Su ${myPersonalKpis.nights} serate dei tuoi locali`,
-                        accent: true,
-                      },
-                      {
-                        label: 'Media preve / serata',
-                        value: String(myPersonalKpis.avgPresales),
-                        sub: `${formatInt(myPersonalKpis.presales)} preve totali`,
-                      },
-                      {
-                        label: 'Persone totali',
-                        value: formatInt(myPersonalKpis.people),
-                        sub: 'Prevendite + coperti tavoli',
-                      },
-                      {
-                        label: 'Tavoli portati',
-                        value: formatInt(myPersonalKpis.tables),
-                        sub: `${formatInt(myPersonalKpis.tablePx)} persone ai tavoli`,
-                      },
-                    ].map((kpi) => (
+                    {myPersonalChartData.length > 0 && (
                       <div
-                        key={kpi.label}
                         className="rounded-[16px] p-4"
                         style={{
                           backgroundColor: 'var(--bg-surface)',
                           boxShadow: 'var(--shadow-card)',
                         }}
                       >
-                        <div className="text-[12px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                          {kpi.label}
-                        </div>
-                        <div
-                          className="mt-1 text-[24px] font-bold tracking-tight tabular-nums"
-                          style={{ color: kpi.accent ? 'var(--accent)' : 'var(--ink-primary)' }}
-                        >
-                          {kpi.value}
-                        </div>
-                        <div className="mt-0.5 text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
-                          {kpi.sub}
+                        <h2 className="mb-3 text-[14px] font-semibold">
+                          Trend personale (solo i tuoi locali)
+                        </h2>
+                        <div className="h-[200px] w-full">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <BarChart data={myPersonalChartData} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="var(--separator)" vertical={false} />
+                              <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }} />
+                              <YAxis tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }} />
+                              <Tooltip
+                                contentStyle={{
+                                  backgroundColor: 'var(--bg-surface)',
+                                  border: '0.5px solid var(--separator)',
+                                  borderRadius: '12px',
+                                  fontSize: '12px',
+                                }}
+                                labelFormatter={(_label, payload) =>
+                                  payload?.[0]?.payload?.fullTitle || ''
+                                }
+                              />
+                              <Bar dataKey="Prevendite" stackId="a" fill="#34C759" radius={[0, 0, 4, 4]} />
+                              <Bar dataKey="Persone Tavoli" stackId="a" fill="#0071E3" radius={[4, 4, 0, 0]} />
+                            </BarChart>
+                          </ResponsiveContainer>
                         </div>
                       </div>
-                    ))}
+                    )}
+                  </>
+                )}
+              </section>
+
+              {/* --- SEZIONE SOTTO: NUMERI REVERSE --- */}
+              <section
+                className="space-y-4 pt-6"
+                style={{ borderTop: '0.5px solid var(--separator)' }}
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                  <div>
+                    <h2 className="text-[19px] font-bold tracking-tight">Numeri Reverse</h2>
+                    <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+                      Andamento trasparente di tutto lo staff Reverse serata per serata
+                    </p>
                   </div>
 
-                  {myPersonalChartData.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Filtra per locale"
+                      value={reverseVenueFilter}
+                      onChange={(e) => setReverseVenueFilter(e.target.value)}
+                      className="rounded-[10px] px-3 py-2 text-[16px] md:text-[13px] font-medium outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        color: 'var(--ink-primary)',
+                        boxShadow: 'var(--shadow-card)',
+                      }}
+                    >
+                      <option value="ALL">Tutti i locali</option>
+                      {venues.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.name}
+                        </option>
+                      ))}
+                    </select>
+
+                    <SegmentedControl
+                      size="sm"
+                      value={reversePeriodFilter}
+                      onChange={setReversePeriodFilter}
+                      options={[
+                        { value: 'ALL', label: 'Tutte' },
+                        { value: 'ACTIVE', label: 'Attive' },
+                        { value: 'PAST', label: 'Passate' },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                {/* KPI Grid */}
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  {[
+                    {
+                      label: 'Persone totali',
+                      value: formatInt(reverseTotals.people),
+                      sub: `${reverseTotals.count} serate`,
+                    },
+                    {
+                      label: 'Prevendite',
+                      value: formatInt(reverseTotals.presales),
+                      sub: 'Ingressi TicketSMS / staff',
+                    },
+                    {
+                      label: 'Tavoli',
+                      value: formatInt(reverseTotals.tables),
+                      sub: `${formatInt(reverseTotals.tablePx)} persone ai tavoli`,
+                    },
+                    {
+                      label: 'Media / serata',
+                      value: String(reverseTotals.avgPeople),
+                      sub: 'Persone medie Reverse',
+                    },
+                  ].map((kpi) => (
                     <div
+                      key={kpi.label}
                       className="rounded-[16px] p-4"
                       style={{
                         backgroundColor: 'var(--bg-surface)',
                         boxShadow: 'var(--shadow-card)',
                       }}
                     >
-                      <h2 className="mb-3 text-[14px] font-semibold">
-                        Trend personale (solo i tuoi locali)
-                      </h2>
-                      <div className="h-[200px] w-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={myPersonalChartData} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
-                            <CartesianGrid strokeDasharray="3 3" stroke="var(--separator)" vertical={false} />
-                            <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }} />
-                            <YAxis tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }} />
-                            <Tooltip
-                              contentStyle={{
-                                backgroundColor: 'var(--bg-surface)',
-                                border: '0.5px solid var(--separator)',
-                                borderRadius: '12px',
-                                fontSize: '12px',
-                              }}
-                              labelFormatter={(_label, payload) =>
-                                payload?.[0]?.payload?.fullTitle || ''
-                              }
-                            />
-                            <Bar dataKey="Prevendite" stackId="a" fill="#34C759" radius={[0, 0, 4, 4]} />
-                            <Bar dataKey="Persone Tavoli" stackId="a" fill="#0071E3" radius={[4, 4, 0, 0]} />
-                          </BarChart>
-                        </ResponsiveContainer>
+                      <div className="text-[12px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                        {kpi.label}
+                      </div>
+                      <div className="mt-1 text-[24px] font-bold tracking-tight tabular-nums">
+                        {kpi.value}
+                      </div>
+                      <div className="mt-0.5 text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
+                        {kpi.sub}
                       </div>
                     </div>
-                  )}
+                  ))}
+                </div>
 
-                  <div className="space-y-2">
-                    {myEligibleEvents.map((ev) => (
+                {/* Chart */}
+                {reverseChartData.length > 0 && (
+                  <div
+                    className="rounded-[16px] p-4"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      boxShadow: 'var(--shadow-card)',
+                    }}
+                  >
+                    <div className="mb-3 flex items-center justify-between">
+                      <h3 className="text-[14px] font-semibold">Ultime serate Reverse</h3>
+                      <span className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
+                        Prevendite + Persone tavoli
+                      </span>
+                    </div>
+                    <div className="h-[210px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={reverseChartData} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="var(--separator)" vertical={false} />
+                          <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }} />
+                          <YAxis tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }} />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: 'var(--bg-surface)',
+                              border: '0.5px solid var(--separator)',
+                              borderRadius: '12px',
+                              fontSize: '12px',
+                            }}
+                            labelFormatter={(_label, payload) =>
+                              payload?.[0]?.payload?.fullTitle || ''
+                            }
+                          />
+                          <Bar dataKey="Prevendite" stackId="a" fill="#0071E3" radius={[0, 0, 4, 4]} />
+                          <Bar dataKey="Persone Tavoli" stackId="a" fill="#5856D6" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+
+                {/* Event List */}
+                <div className="space-y-2">
+                  {filteredReverseEvents.map((ev) => {
+                    const active = isEventActive({ event_date: ev.event_date });
+                    return (
                       <div
                         key={ev.id}
-                        className="rounded-[14px] px-4 py-3 flex items-center justify-between gap-3"
+                        className="rounded-[15px] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
                         style={{
                           backgroundColor: 'var(--bg-surface)',
                           boxShadow: 'var(--shadow-card)',
                         }}
                       >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 text-[12px]">
-                            <span className="font-semibold tabular-nums" style={{ color: 'var(--accent)' }}>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[12px] font-semibold tabular-nums" style={{ color: 'var(--accent)' }}>
                               {formatDateDayMonth(ev.event_date)}
                             </span>
-                            <span style={{ color: 'var(--ink-secondary)' }}>{ev.venue_name}</span>
+                            <span className="text-[12px] truncate" style={{ color: 'var(--ink-secondary)' }}>
+                              {ev.venue_name}
+                            </span>
+                            {active && (
+                              <span
+                                className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                style={{
+                                  backgroundColor: 'var(--status-green-bg)',
+                                  color: 'var(--status-green)',
+                                }}
+                              >
+                                In corso
+                              </span>
+                            )}
                           </div>
-                          <div className="text-[14px] font-semibold truncate">{ev.title}</div>
+                          <div className="mt-0.5 text-[15px] font-semibold truncate">{ev.title}</div>
                         </div>
-                        <div className="flex items-center gap-4 tabular-nums shrink-0">
+
+                        <div className="flex items-center gap-4 tabular-nums">
                           <div className="text-right">
-                            <div className="text-[10px]" style={{ color: 'var(--ink-tertiary)' }}>
+                            <div className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
                               Preve
                             </div>
-                            <div className="text-[14px] font-semibold">{formatInt(ev.myPresales)}</div>
+                            <div className="text-[14px] font-semibold">
+                              {formatInt(ev.reverse_presales_qty)}
+                            </div>
                           </div>
                           <div className="text-right">
-                            <div className="text-[10px]" style={{ color: 'var(--ink-tertiary)' }}>
+                            <div className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
                               Tavoli
                             </div>
                             <div className="text-[14px] font-semibold">
-                              {formatInt(ev.myTables)}
+                              {formatInt(ev.reverse_tables_count)}
+                              <span className="text-[11px] font-normal" style={{ color: 'var(--ink-tertiary)' }}>
+                                {' '}({formatInt(ev.reverse_table_px)} px)
+                              </span>
                             </div>
                           </div>
-                          <div className="text-right min-w-[42px]">
-                            <div className="text-[10px]" style={{ color: 'var(--ink-tertiary)' }}>
-                              Persone
+                          <div className="text-right min-w-[54px]">
+                            <div className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
+                              Totale
                             </div>
-                            <div
-                              className="text-[15px] font-bold"
-                              style={{ color: ev.myPeople > 0 ? '#34C759' : 'var(--ink-tertiary)' }}
-                            >
-                              {formatInt(ev.myPeople)}
+                            <div className="text-[16px] font-bold" style={{ color: 'var(--accent)' }}>
+                              {formatInt(ev.reverse_total_people)}
                             </div>
                           </div>
                         </div>
                       </div>
-                    ))}
+                    );
+                  })}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* ================================================================== */}
+          {/* TAB 2 (LISTA): SERATE DEL REFERENTE E DEI SUOI PR                  */}
+          {/* ================================================================== */}
+          {activeTab === 'events' && !selectedTeamEvent && (
+            <div className="space-y-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <h1 className="text-[22px] font-bold tracking-tight">Serate</h1>
+                  <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+                    Gestisci le tue prevendite, i tavoli e tutti i numeri dei tuoi PR
+                  </p>
+                </div>
+
+                {!previewReferentId && (
+                  <button
+                    type="button"
+                    onClick={() => setTicketSmsModalOpen(true)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-[10px] px-3.5 py-2 text-[13px] font-semibold text-white apple-press cursor-pointer"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    Aggiorna TicketSMS
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <SegmentedControl<EventListFilter>
+                  size="sm"
+                  value={eventListFilter}
+                  onChange={setEventListFilter}
+                  options={[
+                    { value: 'ALL', label: 'Tutte' },
+                    { value: 'OPEN_MANCANTI', label: 'Mancanti aperti' },
+                    { value: 'UNPAID_BUSTA', label: 'Buste da pagare' },
+                  ]}
+                />
+
+                <div className="relative w-full sm:w-[260px]">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4"
+                    style={{ color: 'var(--ink-tertiary)' }}
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={eventSearch}
+                    onChange={(e) => setEventSearch(e.target.value)}
+                    aria-label="Cerca serata o locale"
+                    placeholder="Cerca serata o locale…"
+                    className="apple-input w-full rounded-[10px] pl-9 pr-8 py-2 text-[16px] md:text-[13px]"
+                  />
+                  {eventSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setEventSearch('')}
+                      aria-label="Svuota ricerca"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 cursor-pointer"
+                      style={{ color: 'var(--ink-tertiary)' }}
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {activeTeamEvents.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="text-[12px] font-semibold uppercase tracking-wide" style={{ color: 'var(--ink-tertiary)' }}>
+                    Serate attive ({activeTeamEvents.length})
                   </div>
-                </>
+                  {activeTeamEvents.map((ev) => renderTeamEventCard(ev, true))}
+                </div>
+              )}
+
+              {pastTeamEvents.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="text-[12px] font-semibold uppercase tracking-wide" style={{ color: 'var(--ink-tertiary)' }}>
+                    Serate passate ({pastTeamEvents.length})
+                  </div>
+                  {pastTeamEvents.map((ev) => renderTeamEventCard(ev, false))}
+                </div>
+              )}
+
+              {filteredTeamEvents.length === 0 && (
+                <div
+                  className="rounded-[16px] p-8 text-center text-[14px]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--ink-secondary)',
+                    boxShadow: 'var(--shadow-card)',
+                  }}
+                >
+                  Nessuna serata trovata.
+                </div>
               )}
             </div>
           )}
@@ -1613,12 +1849,13 @@ export function ReferentWorkspace({
             </div>
           )}
         </div>
+        )}
       </main>
 
-      {/* Mobile 5-Tab Apple Bottom Bar */}
+      {/* Mobile 6-Tab Apple Bottom Bar */}
       <nav
         aria-label="Navigazione inferiore Referenti"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 apple-chrome grid grid-cols-5 px-1 pt-1.5"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 apple-chrome grid grid-cols-6 px-0.5 pt-1.5"
         style={{
           paddingBottom: 'calc(env(safe-area-inset-bottom) + 6px)',
           borderTop: '0.5px solid var(--separator)',
@@ -1631,30 +1868,43 @@ export function ReferentWorkspace({
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => {
+                if (item.id === 'events' && activeTab === 'events' && selectedEventId) {
+                  setSelectedEventId(null);
+                }
+                setActiveTab(item.id);
+              }}
               className="relative flex flex-col items-center justify-center gap-0.5 py-1 apple-press cursor-pointer"
               style={{
                 color: active ? 'var(--accent)' : 'var(--ink-secondary)',
               }}
             >
               <div className="relative">
-                <Icon className="h-[21px] w-[21px]" aria-hidden="true" />
+                <Icon className="h-[20px] w-[20px]" aria-hidden="true" />
                 {item.badge !== undefined && (
                   <span
-                    className="absolute -top-1 -right-2 min-w-[16px] rounded-full px-1 text-[10px] font-bold text-white text-center leading-[16px]"
+                    className="absolute -top-1 -right-2 min-w-[15px] rounded-full px-1 text-[9px] font-bold text-white text-center leading-[15px]"
                     style={{ backgroundColor: '#FF3B30' }}
                   >
                     {item.badge}
                   </span>
                 )}
               </div>
-              <span className="text-[10px] font-semibold tracking-tight truncate max-w-full">
+              <span className="text-[9.5px] font-semibold tracking-tight truncate max-w-full px-0.5">
                 {item.shortLabel}
               </span>
             </button>
           );
         })}
       </nav>
+
+      <TicketSmsIosModal
+        open={ticketSmsModalOpen}
+        onClose={() => setTicketSmsModalOpen(false)}
+        syncStatus={null}
+        onRefreshNow={() => portal.fetchPortal(false)}
+        referentName={profile?.display_name || 'Referente'}
+      />
     </div>
   );
 }

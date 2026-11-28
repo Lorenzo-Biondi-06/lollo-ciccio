@@ -252,6 +252,7 @@ export function useStaffData(
           (membersRes.data || []).map((m) => ({
             id: String(m.id),
             owner_promoter_id: ownerPromoterId,
+            referent_id: m.referent_id ? String(m.referent_id) : null,
             full_name: String(m.full_name),
             nickname: String(m.nickname ?? ''),
             aliases: Array.isArray(m.aliases) ? m.aliases.map(String) : [],
@@ -571,6 +572,7 @@ export function useStaffData(
               is_self: Boolean(member.is_self),
               is_active: member.is_active !== false,
               notes: member.notes ?? '',
+              ...(member.referent_id !== undefined ? { referent_id: member.referent_id } : {}),
             })
             .eq('id', member.id)
             .select()
@@ -584,6 +586,7 @@ export function useStaffData(
             .from('staff_members')
             .insert({
               owner_promoter_id: ownerPromoterId,
+              ...(member.referent_id !== undefined ? { referent_id: member.referent_id } : {}),
               full_name: member.full_name.trim(),
               nickname: (member.nickname ?? member.full_name.trim().split(' ')[0]).trim(),
               aliases: member.aliases ?? [member.full_name.trim().toLowerCase()],

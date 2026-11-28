@@ -11,6 +11,7 @@ import {
 } from '../lib/biometrics';
 import { APPLE_SPRING, APPLE_SPRING_SNAPPY } from './ui/AppleControls';
 import type { ReverseLoginProfile } from '../types/referents';
+import { ReferentAvatar } from './ui/ReferentAvatar';
 
 const PIN_LENGTH = 6;
 
@@ -20,6 +21,7 @@ interface SelectableAccount {
   displayName: string;
   initials: string;
   color: string;
+  avatarUrl?: string | null;
   isReferent: boolean;
 }
 
@@ -111,6 +113,7 @@ export function LockScreen({
       displayName: r.display_name,
       initials: getInitials(r.display_name),
       color: r.color || '#34C759',
+      avatarUrl: r.avatar_url || null,
       isReferent: true,
     }));
     return [...admins, ...refs];
@@ -481,12 +484,14 @@ export function LockScreen({
                           }}
                         />
                       )}
-                      <span
-                        className="relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
-                        style={{ backgroundColor: ref.color || '#34C759' }}
-                      >
-                        {getInitials(ref.display_name)}
-                      </span>
+                      <ReferentAvatar
+                        name={ref.display_name}
+                        color={ref.color || '#34C759'}
+                        avatarUrl={ref.avatar_url}
+                        sizeClass="h-6 w-6"
+                        textClass="text-[10px]"
+                        className="relative z-10"
+                      />
                       <span className="relative z-10 truncate">{ref.display_name}</span>
                     </button>
                   );
@@ -500,12 +505,13 @@ export function LockScreen({
                   boxShadow: 'var(--shadow-card)',
                 }}
               >
-                <span
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
-                  style={{ backgroundColor: account?.color || '#34C759' }}
-                >
-                  {account?.initials || 'RV'}
-                </span>
+                <ReferentAvatar
+                  name={account?.displayName || 'RV'}
+                  color={account?.color || '#34C759'}
+                  avatarUrl={account?.avatarUrl}
+                  sizeClass="h-8 w-8"
+                  textClass="text-[11px]"
+                />
                 <select
                   aria-label="Seleziona referente Reverse"
                   value={activePromoterId}

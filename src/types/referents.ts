@@ -20,6 +20,9 @@ export interface ReverseReferent {
   display_name: string;
   email: string;
   color: string;
+  avatar_url?: string | null;
+  is_manager?: boolean;
+  parent_referent_id?: string | null;
   assigned_venue_ids: string[];
   audit_sample_rate: number;
   is_active: boolean;
@@ -34,6 +37,8 @@ export interface ReverseLoginProfile {
   display_name: string;
   email: string;
   color: string;
+  avatar_url?: string | null;
+  is_manager?: boolean;
 }
 
 export interface ReverseTask {
@@ -97,6 +102,9 @@ export interface ReferentLeaderboardPeer {
   id: string;
   display_name: string;
   color: string;
+  avatar_url?: string | null;
+  is_manager?: boolean;
+  parent_referent_id?: string | null;
   assigned_venue_ids: string[];
   has_member: boolean;
   is_me: boolean;
@@ -118,6 +126,9 @@ export interface ReferentPortalProfile {
   display_name: string;
   email: string;
   color: string;
+  avatar_url?: string | null;
+  is_manager?: boolean;
+  parent_referent_id?: string | null;
   staff_member_id: string | null;
   assigned_venue_ids: string[];
   is_active: boolean;
@@ -140,6 +151,7 @@ export interface ReferentPortalData {
   team_tables?: StaffEventTable[];
   team_cash_transactions?: StaffCashTransaction[];
   referents: ReferentLeaderboardPeer[];
+  managed_referents?: ReverseReferent[];
   leaderboard_stats: ReferentLeaderboardStat[];
   tasks: ReverseTask[];
 }

@@ -1,25 +1,37 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Banknote,
   CalendarDays,
+  Camera,
+  Check,
   CheckCircle2,
   CheckSquare,
   Clock,
+  Copy,
+  Crown,
   Eye,
   Fingerprint,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   MapPin,
   Moon,
+  Pencil,
+  Plus,
   RefreshCw,
   ScanFace,
   Search,
+  ShieldCheck,
   Sun,
+  Trash2,
   Trophy,
+  UserPlus,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   Bar,
   BarChart,
@@ -29,18 +41,20 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { MancantiBadge, SegmentedControl } from './ui/AppleControls';
+import { AppleModal, AppleSwitch, MancantiBadge, SegmentedControl } from './ui/AppleControls';
+import { ReferentAvatar } from './ui/ReferentAvatar';
 import { StaffEventDetail } from './StaffEventDetail';
 import { CashCollectionView } from './CashCollectionView';
 import { TicketSmsIosModal } from './TicketSmsIosModal';
 import { useReferentPortal } from '../hooks/useReferentPortal';
+import { compressAvatarFile } from '../lib/avatar';
 import { isEventActive, splitActiveAndPastEvents } from '../lib/events';
 import { formatDateDayMonth, formatEur, formatInt } from '../lib/format';
 import type { BiometricCapability } from '../lib/biometrics';
-import type { ReverseTask, ReverseTaskCategory } from '../types/referents';
+import type { ReverseReferent, ReverseTask, ReverseTaskCategory } from '../types/referents';
 import type { FullEvent } from '../types';
 
-type ReferentTab = 'dashboard' | 'events' | 'cash' | 'buste' | 'ranking' | 'tasks';
+type ReferentTab = 'dashboard' | 'events' | 'cash' | 'buste' | 'referents' | 'tasks';
 type EventListFilter = 'ALL' | 'OPEN_MANCANTI' | 'UNPAID_BUSTA';
 type RankingMode = 'average' | 'total' | 'event';
 type RankingMetric = 'people' | 'presales' | 'tables';
@@ -49,15 +63,36 @@ type TaskFilter = 'OPEN' | 'DONE' | 'ALL';
 
 const CATEGORY_META: Record<ReverseTaskCategory, { label: string; bg: string; color: string }> = {
   lista_pr: { label: 'Lista PR', bg: 'rgba(88, 86, 214, 0.14)', color: '#5856D6' },
-  compito: { label: 'Compito', bg: 'var(--accent-subtle)', color: 'var(--accent)' },
+  compito: { label: 'Task', bg: 'var(--accent-subtle)', color: 'var(--accent)' },
   avviso: { label: 'Avviso', bg: 'var(--status-amber-bg)', color: 'var(--status-amber)' },
 };
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'RV';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+const RANK_BADGES: Record<number, { label: string; emoji: string; bg: string; color: string }> = {
+  1: { label: 'GOAT', emoji: '🐐', bg: 'rgba(255, 149, 0, 0.16)', color: '#FF9500' },
+  2: { label: 'Bomber', emoji: '💣', bg: 'rgba(88, 86, 214, 0.16)', color: '#5856D6' },
+  3: { label: 'Cavallo', emoji: '🐎', bg: 'rgba(184, 115, 51, 0.16)', color: '#B87333' },
+  4: { label: 'Tonno', emoji: '🐟', bg: 'rgba(0, 199, 190, 0.16)', color: '#00A39B' },
+  5: { label: 'Pollo', emoji: '🐔', bg: 'rgba(255, 59, 48, 0.14)', color: '#FF3B30' },
+};
+
+const MANAGER_AVATAR_COLORS = [
+  '#34C759',
+  '#0071E3',
+  '#5856D6',
+  '#FF9500',
+  '#FF2D55',
+  '#AF52DE',
+  '#00C7BE',
+  '#FF3B30',
+];
+
+function generateRandomPin(): string {
+  const arr = new Uint32Array(1);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(arr);
+    return String(100000 + (arr[0] % 900000));
+  }
+  return String(Math.floor(100000 + Math.random() * 900000));
 }
 
 export function ReferentWorkspace({
@@ -101,10 +136,29 @@ export function ReferentWorkspace({
   const [rankingMetric, setRankingMetric] = useState<RankingMetric>('people');
   const [rankingEventId, setRankingEventId] = useState<string>('');
 
-  // Tab 5: Compiti state
+  // Tab 5: Task state
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('OPEN');
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
   const [savingTaskId, setSavingTaskId] = useState<string | null>(null);
+
+  // Gestore: Managed Referents Modal State
+  const [mgrModalOpen, setMgrModalOpen] = useState(false);
+  const [editingMgrRef, setEditingMgrRef] = useState<ReverseReferent | null>(null);
+  const [mgrName, setMgrName] = useState('');
+  const [mgrPin, setMgrPin] = useState('');
+  const [mgrMemberId, setMgrMemberId] = useState('');
+  const [mgrNewPrName, setMgrNewPrName] = useState('');
+  const [mgrColor, setMgrColor] = useState(MANAGER_AVATAR_COLORS[0]);
+  const [mgrAvatarUrl, setMgrAvatarUrl] = useState<string | null>(null);
+  const [mgrVenueIds, setMgrVenueIds] = useState<string[]>([]);
+  const [mgrActive, setMgrActive] = useState(true);
+  const [mgrSaving, setMgrSaving] = useState(false);
+  const [mgrCreds, setMgrCreds] = useState<{
+    displayName: string;
+    pin: string;
+    isReset?: boolean;
+  } | null>(null);
+  const mgrAvatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const data = portal.data;
   const profile = data?.profile ?? null;
@@ -163,12 +217,19 @@ export function ReferentWorkspace({
       .slice(0, 10)
       .reverse()
       .map((ev) => ({
-        name: formatDateDayMonth(ev.event_date),
+        id: ev.id,
+        dateLabel: formatDateDayMonth(ev.event_date),
         fullTitle: `${ev.title} (${ev.venue_name})`,
         Prevendite: ev.reverse_presales_qty,
         'Persone Tavoli': ev.reverse_table_px,
       }));
   }, [filteredReverseEvents]);
+
+  const reverseChartLabelById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const d of reverseChartData) m.set(d.id, d.dateLabel);
+    return m;
+  }, [reverseChartData]);
 
   // ============================================================================
   // TAB 2: IL MIO ANDAMENTO (Filtered STRICTLY to assigned_venue_ids for averages!)
@@ -247,12 +308,19 @@ export function ReferentWorkspace({
       .slice(0, 10)
       .reverse()
       .map((ev) => ({
-        name: formatDateDayMonth(ev.event_date),
+        id: ev.id,
+        dateLabel: formatDateDayMonth(ev.event_date),
         fullTitle: `${ev.title} (${ev.venue_name})`,
         Prevendite: ev.myPresales,
         'Persone Tavoli': ev.myTablePx,
       }));
   }, [myEligibleEvents]);
+
+  const myPersonalChartLabelById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const d of myPersonalChartData) m.set(d.id, d.dateLabel);
+    return m;
+  }, [myPersonalChartData]);
 
   // ============================================================================
   // TAB 3: BUSTE & SALDI (Already calculated 1:1 from Reverse)
@@ -405,11 +473,20 @@ export function ReferentWorkspace({
     { id: 'events', label: 'Serate', shortLabel: 'Serate', icon: CalendarDays },
     { id: 'cash', label: 'Raccolta soldi', shortLabel: 'Raccolta', icon: Banknote },
     { id: 'buste', label: 'Buste & Saldi', shortLabel: 'Buste', icon: Wallet },
-    { id: 'ranking', label: 'Classifica', shortLabel: 'Classifica', icon: Trophy },
+    ...(profile?.is_manager
+      ? [
+          {
+            id: 'referents' as const,
+            label: 'Referenti',
+            shortLabel: 'Referenti',
+            icon: ShieldCheck,
+          },
+        ]
+      : []),
     {
       id: 'tasks',
-      label: 'Compiti',
-      shortLabel: 'Compiti',
+      label: 'Task',
+      shortLabel: 'Task',
       icon: CheckSquare,
       badge: openTasksCount > 0 ? openTasksCount : undefined,
     },
@@ -659,12 +736,13 @@ export function ReferentWorkspace({
           )}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <span
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
-                style={{ backgroundColor: profile?.color || '#34C759' }}
-              >
-                {getInitials(profile?.display_name || 'RV')}
-              </span>
+              <ReferentAvatar
+                name={profile?.display_name || 'RV'}
+                color={profile?.color || '#34C759'}
+                avatarUrl={profile?.avatar_url}
+                sizeClass="h-7 w-7"
+                textClass="text-[11px]"
+              />
               <span className="text-[13px] font-semibold truncate">
                 {profile?.display_name || 'Referente'}
               </span>
@@ -703,18 +781,33 @@ export function ReferentWorkspace({
         }}
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <span
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
-            style={{ backgroundColor: profile?.color || '#34C759' }}
-          >
-            {getInitials(profile?.display_name || 'RV')}
-          </span>
+          <ReferentAvatar
+            name={profile?.display_name || 'RV'}
+            color={profile?.color || '#34C759'}
+            avatarUrl={profile?.avatar_url}
+            sizeClass="h-8 w-8"
+            textClass="text-[11px]"
+          />
           <div className="min-w-0">
-            <div className="text-[14px] font-bold leading-tight truncate">
-              {profile?.display_name || 'Reverse'}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[14px] font-bold leading-tight truncate">
+                {profile?.display_name || 'Reverse'}
+              </span>
+              {profile?.is_manager && (
+                <span
+                  className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-bold"
+                  style={{
+                    backgroundColor: 'rgba(255, 149, 0, 0.16)',
+                    color: '#FF9500',
+                  }}
+                >
+                  <Crown className="h-2.5 w-2.5" aria-hidden="true" />
+                  Gestore
+                </span>
+              )}
             </div>
             <div className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
-              Portale Referenti Reverse
+              {profile?.is_manager ? 'Gestore Reverse' : 'Portale Referenti Reverse'}
             </div>
           </div>
         </div>
@@ -983,7 +1076,11 @@ export function ReferentWorkspace({
                           <ResponsiveContainer width="100%" height="100%">
                             <BarChart data={myPersonalChartData} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
                               <CartesianGrid strokeDasharray="3 3" stroke="var(--separator)" vertical={false} />
-                              <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }} />
+                              <XAxis
+                                dataKey="id"
+                                tickFormatter={(id) => myPersonalChartLabelById.get(String(id)) ?? ''}
+                                tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }}
+                              />
                               <YAxis tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }} />
                               <Tooltip
                                 contentStyle={{
@@ -1117,7 +1214,11 @@ export function ReferentWorkspace({
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={reverseChartData} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke="var(--separator)" vertical={false} />
-                          <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }} />
+                          <XAxis
+                            dataKey="id"
+                            tickFormatter={(id) => reverseChartLabelById.get(String(id)) ?? ''}
+                            tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }}
+                          />
                           <YAxis tick={{ fontSize: 11, fill: 'var(--ink-tertiary)' }} />
                           <Tooltip
                             contentStyle={{
@@ -1201,6 +1302,175 @@ export function ReferentWorkspace({
                             <div className="text-[16px] font-bold" style={{ color: 'var(--accent)' }}>
                               {formatInt(ev.reverse_total_people)}
                             </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* --- SEZIONE CLASSIFICA REFERENTI (integrata in Dashboard) --- */}
+              <section
+                className="space-y-4 pt-6"
+                style={{ borderTop: '0.5px solid var(--separator)' }}
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                  <div>
+                    <h2 className="text-[19px] font-bold tracking-tight flex items-center gap-2">
+                      <Trophy className="h-5 w-5" style={{ color: '#FF9500' }} aria-hidden="true" />
+                      Classifica Referenti
+                    </h2>
+                    <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+                      Confronto diretto tra tutti i referenti Reverse
+                    </p>
+                  </div>
+
+                  <SegmentedControl
+                    size="sm"
+                    value={rankingMode}
+                    onChange={setRankingMode}
+                    options={[
+                      { value: 'average', label: 'Media / Serata' },
+                      { value: 'total', label: 'Totale' },
+                      { value: 'event', label: 'Serata' },
+                    ]}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    className="inline-flex items-center gap-1 rounded-[10px] p-1"
+                    style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
+                  >
+                    {(
+                      [
+                        { id: 'people', label: 'Persone' },
+                        { id: 'presales', label: 'Prevendite' },
+                        { id: 'tables', label: 'Tavoli' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setRankingMetric(m.id)}
+                        className="rounded-[8px] px-3 py-1.5 text-[12px] font-semibold cursor-pointer apple-press"
+                        style={{
+                          backgroundColor: rankingMetric === m.id ? 'var(--bg-surface)' : 'transparent',
+                          color: rankingMetric === m.id ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+                          boxShadow: rankingMetric === m.id ? 'var(--shadow-card)' : 'none',
+                        }}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {rankingMode === 'event' && (
+                    <select
+                      aria-label="Seleziona serata"
+                      value={effectiveRankingEventId}
+                      onChange={(e) => setRankingEventId(e.target.value)}
+                      className="rounded-[10px] px-3 py-2 text-[16px] md:text-[13px] font-medium outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        color: 'var(--ink-primary)',
+                        boxShadow: 'var(--shadow-card)',
+                      }}
+                    >
+                      {reverseEvents.map((ev) => (
+                        <option key={ev.id} value={ev.id}>
+                          {formatDateDayMonth(ev.event_date)} · {ev.title} ({ev.venue_name})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                {rankingMode === 'average' && (
+                  <p className="text-[12px]" style={{ color: 'var(--ink-tertiary)' }}>
+                    La media di ciascun referente è calcolata solo sulle serate dei locali in cui
+                    lavora.
+                  </p>
+                )}
+
+                <div className="space-y-2.5">
+                  {leaderboardRows.map((row, idx) => {
+                    const pos = idx + 1;
+                    const rankBadge = RANK_BADGES[pos];
+                    const medalColor =
+                      pos === 1
+                        ? '#FF9500'
+                        : pos === 2
+                          ? '#8E8E93'
+                          : pos === 3
+                            ? '#B87333'
+                            : 'var(--ink-tertiary)';
+
+                    return (
+                      <div
+                        key={row.peer.id}
+                        className="rounded-[15px] p-4 flex items-center justify-between gap-3"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          boxShadow: 'var(--shadow-card)',
+                          border: row.peer.is_me ? '1.5px solid var(--accent)' : 'none',
+                        }}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className="w-7 text-center text-[16px] font-bold tabular-nums shrink-0"
+                            style={{ color: medalColor }}
+                          >
+                            #{pos}
+                          </span>
+                          <ReferentAvatar
+                            name={row.peer.display_name}
+                            color={row.peer.color}
+                            avatarUrl={row.peer.avatar_url}
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[15px] font-semibold truncate">
+                                {row.peer.display_name}
+                              </span>
+                              {rankBadge && (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                  style={{
+                                    backgroundColor: rankBadge.bg,
+                                    color: rankBadge.color,
+                                  }}
+                                >
+                                  <span aria-hidden="true">{rankBadge.emoji}</span>
+                                  {rankBadge.label}
+                                </span>
+                              )}
+                              {row.peer.is_me && (
+                                <span
+                                  className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                  style={{
+                                    backgroundColor: 'var(--accent-subtle)',
+                                    color: 'var(--accent)',
+                                  }}
+                                >
+                                  Tu
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+                              {formatInt(row.presales)} preve · {formatInt(row.tables)} tavoli
+                              {rankingMode === 'average' && ` · ${row.nights} serate`}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right tabular-nums shrink-0">
+                          <div className="text-[10px]" style={{ color: 'var(--ink-tertiary)' }}>
+                            {rankingMode === 'average' ? 'Media' : 'Totale'}
+                          </div>
+                          <div className="text-[20px] font-bold" style={{ color: 'var(--accent)' }}>
+                            {row.score}
                           </div>
                         </div>
                       </div>
@@ -1492,170 +1762,198 @@ export function ReferentWorkspace({
           )}
 
           {/* ================================================================== */}
-          {/* TAB 4: CLASSIFICA CONDIVISA TRA REFERENTI                          */}
+          {/* TAB 4 (GESTORE): GESTIONE REFERENTI                                */}
           {/* ================================================================== */}
-          {activeTab === 'ranking' && (
+          {activeTab === 'referents' && profile?.is_manager && (
             <div className="space-y-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                 <div>
-                  <h1 className="text-[22px] font-bold tracking-tight">Classifica Referenti</h1>
+                  <h1 className="text-[22px] font-bold tracking-tight">Referenti</h1>
                   <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                    Confronto diretto tra tutti i referenti Reverse
+                    Abilita i tuoi PR come referenti: li vedrai qui, nella squadra di Reverse e in
+                    classifica
                   </p>
                 </div>
 
-                <SegmentedControl
-                  size="sm"
-                  value={rankingMode}
-                  onChange={setRankingMode}
-                  options={[
-                    { value: 'average', label: 'Media / Serata' },
-                    { value: 'total', label: 'Totale' },
-                    { value: 'event', label: 'Serata' },
-                  ]}
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div
-                  className="inline-flex items-center gap-1 rounded-[10px] p-1"
-                  style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
-                >
-                  {(
-                    [
-                      { id: 'people', label: 'Persone' },
-                      { id: 'presales', label: 'Prevendite' },
-                      { id: 'tables', label: 'Tavoli' },
-                    ] as const
-                  ).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setRankingMetric(m.id)}
-                      className="rounded-[8px] px-3 py-1.5 text-[12px] font-semibold cursor-pointer apple-press"
-                      style={{
-                        backgroundColor: rankingMetric === m.id ? 'var(--bg-surface)' : 'transparent',
-                        color: rankingMetric === m.id ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-                        boxShadow: rankingMetric === m.id ? 'var(--shadow-card)' : 'none',
-                      }}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-
-                {rankingMode === 'event' && (
-                  <select
-                    aria-label="Seleziona serata"
-                    value={effectiveRankingEventId}
-                    onChange={(e) => setRankingEventId(e.target.value)}
-                    className="rounded-[10px] px-3 py-2 text-[16px] md:text-[13px] font-medium outline-none"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      color: 'var(--ink-primary)',
-                      boxShadow: 'var(--shadow-card)',
+                {!previewReferentId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMgrRef(null);
+                      setMgrName('');
+                      setMgrPin(generateRandomPin());
+                      setMgrMemberId('');
+                      setMgrNewPrName('');
+                      setMgrColor(
+                        MANAGER_AVATAR_COLORS[
+                          (data?.managed_referents?.length || 0) % MANAGER_AVATAR_COLORS.length
+                        ]
+                      );
+                      setMgrAvatarUrl(null);
+                      setMgrVenueIds(venues.filter((v) => !v.is_archived).map((v) => v.id));
+                      setMgrActive(true);
+                      setMgrModalOpen(true);
                     }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-[10px] px-3.5 py-2 text-[13px] font-semibold text-white apple-press cursor-pointer"
+                    style={{ backgroundColor: 'var(--accent)' }}
                   >
-                    {reverseEvents.map((ev) => (
-                      <option key={ev.id} value={ev.id}>
-                        {formatDateDayMonth(ev.event_date)} · {ev.title} ({ev.venue_name})
-                      </option>
-                    ))}
-                  </select>
+                    <UserPlus className="h-4 w-4" aria-hidden="true" />
+                    Abilita referente
+                  </button>
                 )}
               </div>
 
-              {rankingMode === 'average' && (
-                <p className="text-[12px]" style={{ color: 'var(--ink-tertiary)' }}>
-                  La media di ciascun referente è calcolata solo sulle serate dei locali in cui
-                  lavora.
-                </p>
-              )}
+              {(data?.managed_referents || []).length === 0 ? (
+                <div
+                  className="rounded-[16px] p-8 text-center"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    boxShadow: 'var(--shadow-card)',
+                  }}
+                >
+                  <Users className="mx-auto h-8 w-8 opacity-40" aria-hidden="true" />
+                  <div className="mt-2 text-[15px] font-semibold">
+                    Nessun referente abilitato da te
+                  </div>
+                  <p className="mt-1 text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+                    Abilita uno dei tuoi PR per dargli accesso al Portale Referenti Reverse.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {(data?.managed_referents || []).map((ref) => {
+                    const assignedNames = (ref.assigned_venue_ids || [])
+                      .map((vid) => venuesById.get(vid)?.name)
+                      .filter(Boolean) as string[];
+                    return (
+                      <div
+                        key={ref.id}
+                        className="rounded-[16px] p-4 space-y-3"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          boxShadow: 'var(--shadow-card)',
+                          opacity: ref.is_active ? 1 : 0.65,
+                        }}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <ReferentAvatar
+                              name={ref.display_name}
+                              color={ref.color}
+                              avatarUrl={ref.avatar_url}
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <h4 className="text-[15px] font-semibold truncate">
+                                  {ref.display_name}
+                                </h4>
+                                {!ref.is_active && (
+                                  <span
+                                    className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                    style={{
+                                      backgroundColor: 'var(--status-red-bg)',
+                                      color: 'var(--status-red)',
+                                    }}
+                                  >
+                                    Disattivo
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className="text-[12px] truncate"
+                                style={{ color: 'var(--ink-secondary)' }}
+                              >
+                                {ref.email}
+                              </div>
+                            </div>
+                          </div>
 
-              <div className="space-y-2.5">
-                {leaderboardRows.map((row, idx) => {
-                  const pos = idx + 1;
-                  const medalColor =
-                    pos === 1
-                      ? '#FF9500'
-                      : pos === 2
-                        ? '#8E8E93'
-                        : pos === 3
-                          ? '#B87333'
-                          : 'var(--ink-tertiary)';
-
-                  return (
-                    <div
-                      key={row.peer.id}
-                      className="rounded-[15px] p-4 flex items-center justify-between gap-3"
-                      style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        boxShadow: 'var(--shadow-card)',
-                        border: row.peer.is_me ? '1.5px solid var(--accent)' : 'none',
-                      }}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span
-                          className="w-7 text-center text-[16px] font-bold tabular-nums shrink-0"
-                          style={{ color: medalColor }}
-                        >
-                          #{pos}
-                        </span>
-                        <span
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white"
-                          style={{ backgroundColor: row.peer.color }}
-                        >
-                          {getInitials(row.peer.display_name)}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[15px] font-semibold truncate">
-                              {row.peer.display_name}
-                            </span>
-                            {row.peer.is_me && (
-                              <span
-                                className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                          {!previewReferentId && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingMgrRef(ref);
+                                  setMgrName(ref.display_name);
+                                  setMgrPin('');
+                                  setMgrMemberId(ref.staff_member_id || '');
+                                  setMgrNewPrName('');
+                                  setMgrColor(ref.color || MANAGER_AVATAR_COLORS[0]);
+                                  setMgrAvatarUrl(ref.avatar_url || null);
+                                  setMgrVenueIds(ref.assigned_venue_ids || []);
+                                  setMgrActive(ref.is_active);
+                                  setMgrModalOpen(true);
+                                }}
+                                aria-label="Modifica referente"
+                                className="flex h-8 w-8 items-center justify-center rounded-[8px] apple-press cursor-pointer"
                                 style={{
-                                  backgroundColor: 'var(--accent-subtle)',
-                                  color: 'var(--accent)',
+                                  backgroundColor: 'var(--bg-surface-secondary)',
+                                  color: 'var(--ink-secondary)',
                                 }}
                               >
-                                Tu
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
-                            {formatInt(row.presales)} preve · {formatInt(row.tables)} tavoli
-                            {rankingMode === 'average' && ` · ${row.nights} serate`}
-                          </div>
+                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (
+                                    window.confirm(
+                                      `Eliminare definitivamente l'account referente "${ref.display_name}"?`
+                                    )
+                                  ) {
+                                    portal.deleteManagedReferent(ref.id);
+                                  }
+                                }}
+                                aria-label="Elimina referente"
+                                className="flex h-8 w-8 items-center justify-center rounded-[8px] apple-press cursor-pointer"
+                                style={{
+                                  backgroundColor: 'var(--status-red-bg)',
+                                  color: 'var(--status-red)',
+                                }}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          )}
                         </div>
-                      </div>
 
-                      <div className="text-right tabular-nums shrink-0">
-                        <div className="text-[10px]" style={{ color: 'var(--ink-tertiary)' }}>
-                          {rankingMode === 'average' ? 'Media' : 'Totale'}
-                        </div>
-                        <div className="text-[20px] font-bold" style={{ color: 'var(--accent)' }}>
-                          {row.score}
+                        <div className="pt-1 flex flex-wrap items-center gap-1 text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+                          <MapPin className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                          {assignedNames.length > 0 ? (
+                            assignedNames.map((name) => (
+                              <span
+                                key={name}
+                                className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface-secondary)',
+                                  color: 'var(--ink-primary)',
+                                }}
+                              >
+                                {name}
+                              </span>
+                            ))
+                          ) : (
+                            <span>Tutti i locali</span>
+                          )}
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
           {/* ================================================================== */}
-          {/* TAB 5: COMPITI & LISTE PR                                          */}
+          {/* TAB 5: TASK & LISTE PR                                             */}
           {/* ================================================================== */}
           {activeTab === 'tasks' && (
             <div className="space-y-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                 <div>
-                  <h1 className="text-[22px] font-bold tracking-tight">Compiti &amp; Liste PR</h1>
+                  <h1 className="text-[22px] font-bold tracking-tight">Task &amp; Liste PR</h1>
                   <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                    Spunta i compiti completati e aggiungi eventuali note di aggiornamento
+                    Spunta i task completati e aggiungi eventuali note di aggiornamento
                   </p>
                 </div>
 
@@ -1682,7 +1980,7 @@ export function ReferentWorkspace({
                   <CheckCircle2 className="mx-auto h-8 w-8 opacity-40" />
                   <div className="mt-2 text-[15px] font-semibold">Tutto completato!</div>
                   <p className="mt-1 text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                    Non ci sono altri compiti in questa sezione al momento.
+                    Non ci sono altri task in questa sezione al momento.
                   </p>
                 </div>
               ) : (
@@ -1835,7 +2133,7 @@ export function ReferentWorkspace({
                                     color: 'var(--ink-secondary)',
                                   }}
                                 >
-                                  Riapri compito
+                                  Riapri task
                                 </button>
                               )}
                             </div>
@@ -1852,10 +2150,12 @@ export function ReferentWorkspace({
         )}
       </main>
 
-      {/* Mobile 6-Tab Apple Bottom Bar */}
+      {/* Mobile Apple Bottom Bar */}
       <nav
         aria-label="Navigazione inferiore Referenti"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 apple-chrome grid grid-cols-6 px-0.5 pt-1.5"
+        className={`lg:hidden fixed bottom-0 inset-x-0 z-30 apple-chrome grid ${
+          navItems.length === 6 ? 'grid-cols-6' : 'grid-cols-5'
+        } px-0.5 pt-1.5`}
         style={{
           paddingBottom: 'calc(env(safe-area-inset-bottom) + 6px)',
           borderTop: '0.5px solid var(--separator)',
@@ -1905,6 +2205,391 @@ export function ReferentWorkspace({
         onRefreshNow={() => portal.fetchPortal(false)}
         referentName={profile?.display_name || 'Referente'}
       />
+
+      {/* MODAL (GESTORE): CREATE / EDIT MANAGED REFERENT */}
+      <AppleModal
+        open={mgrModalOpen}
+        onClose={() => setMgrModalOpen(false)}
+        title={editingMgrRef ? `Modifica ${editingMgrRef.display_name}` : 'Abilita nuovo referente'}
+      >
+        <div className="space-y-4">
+          {!editingMgrRef ? (
+            <>
+              {portal.staffDataAdapter.members.filter((m) => !m.is_self).length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                    Scegli un PR del tuo team (opzionale)
+                  </label>
+                  <select
+                    value={mgrMemberId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setMgrMemberId(id);
+                      const found = portal.staffDataAdapter.members.find((m) => m.id === id);
+                      if (found) {
+                        setMgrName(found.nickname?.trim() || found.full_name.trim());
+                        setMgrNewPrName('');
+                      }
+                    }}
+                    className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-secondary)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  >
+                    <option value="">— Oppure crea un nuovo PR qui sotto —</option>
+                    {portal.staffDataAdapter.members
+                      .filter((m) => !m.is_self && m.id !== profile?.staff_member_id)
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.nickname?.trim() || m.full_name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+
+              {!mgrMemberId && (
+                <div className="space-y-1.5">
+                  <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                    Nome PR / Referente
+                  </label>
+                  <input
+                    type="text"
+                    value={mgrNewPrName}
+                    onChange={(e) => {
+                      setMgrNewPrName(e.target.value);
+                      setMgrName(e.target.value);
+                    }}
+                    placeholder="Es. Marco Rossi"
+                    className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-secondary)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  />
+                </div>
+              )}
+
+              <div
+                className="rounded-[13px] p-3.5 flex items-center justify-between gap-3"
+                style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
+              >
+                <div>
+                  <div
+                    className="text-[11px] font-semibold flex items-center gap-1"
+                    style={{ color: 'var(--ink-secondary)' }}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                    PIN generato automaticamente
+                  </div>
+                  <div className="mt-0.5 text-[22px] font-bold tracking-[0.22em] tabular-nums">
+                    {mgrPin}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMgrPin(generateRandomPin())}
+                  className="inline-flex items-center gap-1.5 rounded-[10px] px-3 py-2 text-[12px] font-semibold apple-press cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--ink-primary)',
+                    boxShadow: 'var(--shadow-card)',
+                  }}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Rigenera
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="space-y-1.5">
+                <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                  Nome visualizzato
+                </label>
+                <input
+                  type="text"
+                  value={mgrName}
+                  onChange={(e) => setMgrName(e.target.value)}
+                  className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-secondary)',
+                    color: 'var(--ink-primary)',
+                  }}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label
+                    className="text-[12px] font-semibold flex items-center gap-1.5"
+                    style={{ color: 'var(--ink-secondary)' }}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                    Reimposta PIN (opzionale)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setMgrPin(generateRandomPin())}
+                    className="inline-flex items-center gap-1 text-[12px] font-semibold cursor-pointer"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                    Genera nuovo PIN
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={mgrPin}
+                  onChange={(e) => setMgrPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Lascia vuoto per mantenere l’attuale"
+                  className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] tabular-nums tracking-[0.2em] outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-secondary)',
+                    color: 'var(--ink-primary)',
+                  }}
+                />
+              </div>
+            </>
+          )}
+
+          {/* Avatar Photo & Color */}
+          <div className="space-y-2.5">
+            <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              Immagine profilo &amp; colore
+            </label>
+            <div className="flex items-center gap-3">
+              <ReferentAvatar
+                name={mgrName || mgrNewPrName || 'RV'}
+                color={mgrColor}
+                avatarUrl={mgrAvatarUrl}
+                sizeClass="h-14 w-14"
+                textClass="text-[16px]"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={mgrAvatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    try {
+                      const compressed = await compressAvatarFile(file);
+                      setMgrAvatarUrl(compressed);
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : 'Errore caricamento foto');
+                    }
+                  }}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => mgrAvatarInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-[10px] px-3 py-2 text-[12px] font-semibold apple-press cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent-subtle)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                  {mgrAvatarUrl ? 'Cambia foto' : 'Carica foto'}
+                </button>
+                {mgrAvatarUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setMgrAvatarUrl(null)}
+                    className="inline-flex items-center gap-1 rounded-[10px] px-2.5 py-2 text-[12px] font-medium apple-press cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--status-red-bg)',
+                      color: 'var(--status-red)',
+                    }}
+                  >
+                    Rimuovi
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1">
+              {MANAGER_AVATAR_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setMgrColor(c)}
+                  aria-label={`Colore ${c}`}
+                  className="h-7 w-7 rounded-full cursor-pointer apple-press"
+                  style={{
+                    backgroundColor: c,
+                    boxShadow: mgrColor === c ? `0 0 0 2px var(--bg-surface), 0 0 0 4px ${c}` : 'none',
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Assigned Venues */}
+          <div className="space-y-1.5">
+            <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              Locali in cui lavora
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {venues
+                .filter((v) => !v.is_archived)
+                .map((v) => {
+                  const selected = mgrVenueIds.includes(v.id);
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() =>
+                        setMgrVenueIds((prev) =>
+                          prev.includes(v.id) ? prev.filter((x) => x !== v.id) : [...prev, v.id]
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium cursor-pointer apple-press transition-colors"
+                      style={{
+                        backgroundColor: selected ? 'var(--accent)' : 'var(--bg-surface-secondary)',
+                        color: selected ? '#fff' : 'var(--ink-primary)',
+                      }}
+                    >
+                      {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                      {v.name}
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+
+          {editingMgrRef && (
+            <div
+              className="flex items-center justify-between rounded-[12px] px-3.5 py-2.5"
+              style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
+            >
+              <div>
+                <div className="text-[14px] font-medium">Account attivo</div>
+                <div className="text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+                  Se disattivo non può accedere al portale
+                </div>
+              </div>
+              <AppleSwitch checked={mgrActive} onChange={setMgrActive} />
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setMgrModalOpen(false)}
+              className="rounded-[11px] px-4 py-2.5 text-[14px] font-medium cursor-pointer"
+              style={{ color: 'var(--ink-secondary)' }}
+            >
+              Annulla
+            </button>
+            <button
+              type="button"
+              disabled={mgrSaving || (!mgrName.trim() && !mgrNewPrName.trim())}
+              onClick={async () => {
+                setMgrSaving(true);
+                try {
+                  if (editingMgrRef) {
+                    const finalName = mgrName.trim() || editingMgrRef.display_name;
+                    const nextPin = mgrPin.trim();
+                    const ok = await portal.updateManagedReferent({
+                      id: editingMgrRef.id,
+                      display_name: finalName,
+                      pin: nextPin || undefined,
+                      color: mgrColor,
+                      avatar_url: mgrAvatarUrl,
+                      assigned_venue_ids: mgrVenueIds,
+                      is_active: mgrActive,
+                    });
+                    if (ok) {
+                      setMgrModalOpen(false);
+                      if (nextPin) {
+                        setMgrCreds({ displayName: finalName, pin: nextPin, isReset: true });
+                      }
+                    }
+                  } else {
+                    const finalName = (mgrName || mgrNewPrName).trim();
+                    const pinToUse = mgrPin.trim() || generateRandomPin();
+                    const ok = await portal.createManagedReferent({
+                      display_name: finalName,
+                      pin: pinToUse,
+                      staff_member_id: mgrMemberId || null,
+                      new_pr_name: mgrMemberId ? undefined : mgrNewPrName.trim() || finalName,
+                      color: mgrColor,
+                      avatar_url: mgrAvatarUrl,
+                      assigned_venue_ids: mgrVenueIds,
+                    });
+                    if (ok) {
+                      setMgrModalOpen(false);
+                      setMgrCreds({ displayName: finalName, pin: pinToUse });
+                    }
+                  }
+                } finally {
+                  setMgrSaving(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-[11px] px-4 py-2.5 text-[14px] font-semibold text-white apple-press cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {mgrSaving ? 'Salvataggio…' : editingMgrRef ? 'Salva modifiche' : 'Abilita referente'}
+            </button>
+          </div>
+        </div>
+      </AppleModal>
+
+      {/* MODAL (GESTORE): SHOW PIN & COPY WHATSAPP INVITE */}
+      <AppleModal
+        open={Boolean(mgrCreds)}
+        onClose={() => setMgrCreds(null)}
+        title={
+          mgrCreds?.isReset
+            ? `Nuovo PIN per ${mgrCreds.displayName}`
+            : `${mgrCreds?.displayName || 'Referente'} abilitato!`
+        }
+      >
+        {mgrCreds && (
+          <div className="space-y-4">
+            <p className="text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+              Condividi questo PIN con <strong>{mgrCreds.displayName}</strong> per accedere al
+              Portale Referenti Reverse.
+            </p>
+            <div
+              className="rounded-[14px] p-4 text-center space-y-1"
+              style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
+            >
+              <div className="text-[11px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                PIN DI ACCESSO (6 CIFRE)
+              </div>
+              <div className="text-[32px] font-bold tracking-[0.26em] tabular-nums">
+                {mgrCreds.pin}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const msg = `Ciao ${mgrCreds.displayName}! Ecco l’accesso al Portale Referenti Reverse:\n🔗 https://lorenzo-biondi-06.github.io/lollo-ciccio/\n👤 Seleziona "Referenti Reverse" → ${mgrCreds.displayName}\n🔑 PIN: ${mgrCreds.pin}`;
+                try {
+                  await navigator.clipboard.writeText(msg);
+                  toast.success('Messaggio di accesso copiato!');
+                } catch {
+                  toast.error('Impossibile copiare');
+                }
+              }}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-[11px] px-4 py-2.5 text-[14px] font-semibold text-white apple-press cursor-pointer"
+              style={{ backgroundColor: '#34C759' }}
+            >
+              <Copy className="h-4 w-4" aria-hidden="true" />
+              Copia messaggio WhatsApp
+            </button>
+          </div>
+        )}
+      </AppleModal>
     </div>
   );
 }

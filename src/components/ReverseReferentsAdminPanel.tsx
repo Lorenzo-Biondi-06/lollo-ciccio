@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
+  Camera,
   Check,
   CheckCircle2,
   ClipboardCheck,
   Copy,
+  Crown,
   Eye,
   KeyRound,
   ListChecks,
@@ -24,6 +26,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { AppleModal, AppleSwitch, SegmentedControl } from './ui/AppleControls';
+import { ReferentAvatar } from './ui/ReferentAvatar';
+import { compressAvatarFile } from '../lib/avatar';
 import { formatDateDayMonth } from '../lib/format';
 import type { useReverseReferentsAdmin } from '../hooks/useReverseReferentsAdmin';
 import type { FullEvent, Venue } from '../types';
@@ -70,7 +74,7 @@ function getMemberDisplayName(member: StaffMember): string {
 
 const CATEGORY_META: Record<ReverseTaskCategory, { label: string; bg: string; color: string }> = {
   lista_pr: { label: 'Lista PR', bg: 'rgba(88, 86, 214, 0.14)', color: '#5856D6' },
-  compito: { label: 'Compito', bg: 'var(--accent-subtle)', color: 'var(--accent)' },
+  compito: { label: 'Task', bg: 'var(--accent-subtle)', color: 'var(--accent)' },
   avviso: { label: 'Avviso', bg: 'var(--status-amber-bg)', color: 'var(--status-amber)' },
 };
 
@@ -106,10 +110,13 @@ export function ReverseReferentsAdminPanel({
   const [refMemberId, setRefMemberId] = useState<string>('');
   const [prSearch, setPrSearch] = useState('');
   const [refColor, setRefColor] = useState(AVATAR_COLORS[0]);
+  const [refAvatarUrl, setRefAvatarUrl] = useState<string | null>(null);
+  const [refIsManager, setRefIsManager] = useState(false);
   const [refVenueIds, setRefVenueIds] = useState<string[]>([]);
   const [refAuditRate, setRefAuditRate] = useState(25);
   const [refActive, setRefActive] = useState(true);
   const [refSaving, setRefSaving] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const [createdCreds, setCreatedCreds] = useState<{
     displayName: string;
     pin: string;
@@ -185,6 +192,8 @@ export function ReverseReferentsAdminPanel({
     setRefMemberId('');
     setPrSearch('');
     setRefColor(AVATAR_COLORS[admin.referents.length % AVATAR_COLORS.length]);
+    setRefAvatarUrl(null);
+    setRefIsManager(false);
     setRefVenueIds(activeVenues.map((v) => v.id));
     setRefAuditRate(25);
     setRefActive(true);
@@ -198,10 +207,24 @@ export function ReverseReferentsAdminPanel({
     setRefMemberId(ref.staff_member_id || '');
     setPrSearch('');
     setRefColor(ref.color || AVATAR_COLORS[0]);
+    setRefAvatarUrl(ref.avatar_url || null);
+    setRefIsManager(Boolean(ref.is_manager));
     setRefVenueIds(ref.assigned_venue_ids || []);
     setRefAuditRate(Math.round((ref.audit_sample_rate ?? 0.25) * 100));
     setRefActive(ref.is_active);
     setRefModalOpen(true);
+  };
+
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const compressed = await compressAvatarFile(file);
+      setRefAvatarUrl(compressed);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Errore caricamento foto');
+    }
   };
 
   const toggleVenue = (id: string) => {
@@ -222,6 +245,8 @@ export function ReverseReferentsAdminPanel({
           pin: nextPin || undefined,
           staff_member_id: refMemberId || null,
           color: refColor,
+          avatar_url: refAvatarUrl,
+          is_manager: refIsManager,
           assigned_venue_ids: refVenueIds,
           audit_sample_rate: Math.min(1, Math.max(0, refAuditRate / 100)),
           is_active: refActive,
@@ -241,6 +266,8 @@ export function ReverseReferentsAdminPanel({
           pin: pinToUse,
           staff_member_id: selectedMember.id,
           color: refColor,
+          avatar_url: refAvatarUrl,
+          is_manager: refIsManager,
           assigned_venue_ids: refVenueIds,
           audit_sample_rate: Math.min(1, Math.max(0, refAuditRate / 100)),
         });
@@ -348,7 +375,7 @@ export function ReverseReferentsAdminPanel({
                   ? `Supervisione (${admin.pendingAuditCount})`
                   : 'Supervisione',
             },
-            { value: 'tasks', label: `Compiti (${admin.tasks.filter((t) => t.status !== 'completato').length})` },
+            { value: 'tasks', label: `Task (${admin.tasks.filter((t) => t.status !== 'completato').length})` },
             { value: 'accounts', label: `Account (${admin.referents.length})` },
           ]}
         />
@@ -365,7 +392,7 @@ export function ReverseReferentsAdminPanel({
             }}
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
-            Nuovo compito
+            Nuovo task
           </button>
           <button
             type="button"
@@ -408,7 +435,7 @@ export function ReverseReferentsAdminPanel({
                     : 'Nessun controllo a campione in attesa'}
                 </h3>
                 <p className="mt-0.5 text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                  Quando un referente spunta un compito come completato, il sistema ne estrae
+                  Quando un referente spunta un task come completato, il sistema ne estrae
                   casualmente una percentuale (es. 25%) senza avvisarlo, così puoi verificare che
                   l’abbia svolto davvero.
                 </p>
@@ -641,9 +668,9 @@ export function ReverseReferentsAdminPanel({
               }}
             >
               <ListChecks className="mx-auto h-8 w-8 opacity-40" aria-hidden="true" />
-              <div className="mt-2 text-[15px] font-semibold">Nessun compito in questa vista</div>
+              <div className="mt-2 text-[15px] font-semibold">Nessun task in questa vista</div>
               <p className="mt-1 text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
-                Aggiungi un compito o una lista PR da qui, oppure dettali in chat ad Antigravity.
+                Aggiungi un task o una lista PR da qui, oppure dettali in chat ad Antigravity.
               </p>
             </div>
           ) : (
@@ -738,7 +765,7 @@ export function ReverseReferentsAdminPanel({
                         <button
                           type="button"
                           onClick={() => openEditTask(task)}
-                          aria-label="Modifica compito"
+                          aria-label="Modifica task"
                           className="flex h-8 w-8 items-center justify-center rounded-[8px] apple-press cursor-pointer"
                           style={{
                             backgroundColor: 'var(--bg-surface-secondary)',
@@ -750,7 +777,7 @@ export function ReverseReferentsAdminPanel({
                         <button
                           type="button"
                           onClick={() => admin.deleteTask(task.id)}
-                          aria-label="Elimina compito"
+                          aria-label="Elimina task"
                           className="flex h-8 w-8 items-center justify-center rounded-[8px] apple-press cursor-pointer"
                           style={{
                             backgroundColor: 'var(--status-red-bg)',
@@ -802,6 +829,9 @@ export function ReverseReferentsAdminPanel({
                 const linkedMember = ref.staff_member_id
                   ? membersById.get(ref.staff_member_id)
                   : null;
+                const parentRef = ref.parent_referent_id
+                  ? referentsById.get(ref.parent_referent_id)
+                  : null;
                 const assignedNames = ref.assigned_venue_ids
                   .map((vid) => venuesById.get(vid)?.name)
                   .filter(Boolean) as string[];
@@ -818,17 +848,39 @@ export function ReverseReferentsAdminPanel({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-3 min-w-0">
-                        <span
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white"
-                          style={{ backgroundColor: ref.color }}
-                        >
-                          {getInitials(ref.display_name)}
-                        </span>
+                        <ReferentAvatar
+                          name={ref.display_name}
+                          color={ref.color}
+                          avatarUrl={ref.avatar_url}
+                        />
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <h4 className="text-[15px] font-semibold truncate">
                               {ref.display_name}
                             </h4>
+                            {ref.is_manager && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                style={{
+                                  backgroundColor: 'rgba(255, 149, 0, 0.16)',
+                                  color: '#FF9500',
+                                }}
+                              >
+                                <Crown className="h-2.5 w-2.5" aria-hidden="true" />
+                                Gestore
+                              </span>
+                            )}
+                            {parentRef && (
+                              <span
+                                className="rounded-full px-2 py-0.5 text-[10px] font-medium"
+                                style={{
+                                  backgroundColor: 'var(--accent-subtle)',
+                                  color: 'var(--accent)',
+                                }}
+                              >
+                                Da {parentRef.display_name}
+                              </span>
+                            )}
                             {!ref.is_active && (
                               <span
                                 className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
@@ -1236,7 +1288,7 @@ export function ReverseReferentsAdminPanel({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[12px] font-semibold">
               <span style={{ color: 'var(--ink-secondary)' }}>
-                Probabilità controllo a campione sui compiti
+                Probabilità controllo a campione sui task
               </span>
               <span className="tabular-nums">{refAuditRate}%</span>
             </div>
@@ -1251,12 +1303,61 @@ export function ReverseReferentsAdminPanel({
             />
           </div>
 
-          {/* Avatar Color */}
-          <div className="space-y-1.5">
+          {/* Avatar Photo & Color */}
+          <div className="space-y-2.5">
             <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-              Colore profilo
+              Immagine profilo &amp; colore
             </label>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex items-center gap-3">
+              <ReferentAvatar
+                name={
+                  editingRef
+                    ? refName || editingRef.display_name
+                    : selectedMember
+                      ? getMemberDisplayName(selectedMember)
+                      : 'RV'
+                }
+                color={refColor}
+                avatarUrl={refAvatarUrl}
+                sizeClass="h-14 w-14"
+                textClass="text-[16px]"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarFileChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => avatarInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-[10px] px-3 py-2 text-[12px] font-semibold apple-press cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent-subtle)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                  {refAvatarUrl ? 'Cambia foto' : 'Carica foto'}
+                </button>
+                {refAvatarUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setRefAvatarUrl(null)}
+                    className="inline-flex items-center gap-1 rounded-[10px] px-2.5 py-2 text-[12px] font-medium apple-press cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--status-red-bg)',
+                      color: 'var(--status-red)',
+                    }}
+                  >
+                    Rimuovi
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1">
               {AVATAR_COLORS.map((c) => (
                 <button
                   key={c}
@@ -1271,6 +1372,23 @@ export function ReverseReferentsAdminPanel({
                 />
               ))}
             </div>
+          </div>
+
+          {/* Manager / Gestore Toggle */}
+          <div
+            className="flex items-center justify-between rounded-[12px] px-3.5 py-2.5"
+            style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
+          >
+            <div className="pr-3">
+              <div className="text-[14px] font-medium flex items-center gap-1.5">
+                <Crown className="h-4 w-4" style={{ color: '#FF9500' }} aria-hidden="true" />
+                Ruolo Gestore
+              </div>
+              <div className="text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+                Può abilitare e gestire nuovi referenti (visibili anche a te e in classifica)
+              </div>
+            </div>
+            <AppleSwitch checked={refIsManager} onChange={setRefIsManager} />
           </div>
 
           {editingRef && (
@@ -1387,7 +1505,7 @@ export function ReverseReferentsAdminPanel({
       <AppleModal
         open={taskModalOpen}
         onClose={() => setTaskModalOpen(false)}
-        title={editingTask ? 'Modifica compito' : 'Nuovo compito / Lista PR'}
+        title={editingTask ? 'Modifica task' : 'Nuovo task / Lista PR'}
       >
         <div className="space-y-3.5">
           <div className="space-y-1.5">
@@ -1439,7 +1557,7 @@ export function ReverseReferentsAdminPanel({
                 }}
               >
                 <option value="lista_pr">Lista PR</option>
-                <option value="compito">Compito</option>
+                <option value="compito">Task</option>
                 <option value="avviso">Avviso</option>
               </select>
             </div>
@@ -1542,7 +1660,7 @@ export function ReverseReferentsAdminPanel({
               className="inline-flex items-center gap-1.5 rounded-[11px] px-4 py-2.5 text-[14px] font-semibold text-white apple-press cursor-pointer disabled:opacity-50"
               style={{ backgroundColor: 'var(--accent)' }}
             >
-              {taskSaving ? 'Salvataggio…' : editingTask ? 'Salva modifiche' : 'Pubblica compito'}
+              {taskSaving ? 'Salvataggio…' : editingTask ? 'Salva modifiche' : 'Pubblica task'}
             </button>
           </div>
         </div>

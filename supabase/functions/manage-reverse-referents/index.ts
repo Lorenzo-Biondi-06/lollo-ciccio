@@ -69,8 +69,22 @@ Deno.serve(async (req) => {
     const callerEmail = (callerData.user.email || '').toLowerCase();
     const callerPromoterId = String(callerData.user.user_metadata?.promoter_id || '').toLowerCase();
     const isLollo = callerEmail === 'lollo@lollociccio.app' || callerPromoterId === 'lollo';
+
+    let callerManagerRef: { id: string; is_manager: boolean; is_active: boolean } | null = null;
     if (!isLollo) {
-      return jsonResponse({ error: 'Solo Lollo può gestire i referenti Reverse' }, 403, origin);
+      const { data: mgr } = await admin
+        .from('reverse_referents')
+        .select('id, is_manager, is_active')
+        .eq('user_id', callerData.user.id)
+        .eq('is_active', true)
+        .maybeSingle();
+      if (mgr && mgr.is_manager) {
+        callerManagerRef = mgr;
+      }
+    }
+
+    if (!isLollo && !callerManagerRef) {
+      return jsonResponse({ error: 'Solo Lollo o un Gestore può gestire i referenti Reverse' }, 403, origin);
     }
 
     const body = await req.json();
@@ -80,8 +94,14 @@ Deno.serve(async (req) => {
     if (action === 'create') {
       const displayName = String(body.display_name || '').trim();
       const pin = String(body.pin || '').trim();
-      const staffMemberId = body.staff_member_id ? String(body.staff_member_id) : null;
+      let staffMemberId = body.staff_member_id ? String(body.staff_member_id) : null;
+      const newPrName = typeof body.new_pr_name === 'string' ? body.new_pr_name.trim() : '';
       const color = String(body.color || '#34C759').trim() || '#34C759';
+      const avatarUrl = typeof body.avatar_url === 'string' && body.avatar_url.trim()
+        ? body.avatar_url.trim()
+        : null;
+      const isManager = isLollo ? Boolean(body.is_manager) : false;
+      const parentReferentId = callerManagerRef ? callerManagerRef.id : null;
       const assignedVenueIds = Array.isArray(body.assigned_venue_ids)
         ? body.assigned_venue_ids.map(String)
         : [];
@@ -93,6 +113,35 @@ Deno.serve(async (req) => {
       }
       if (!isValidPin(pin)) {
         return jsonResponse({ error: 'Il PIN deve essere composto da 6 cifre numeriche' }, 400, origin);
+      }
+
+      if (callerManagerRef) {
+        if (staffMemberId) {
+          const { data: ownMember } = await admin
+            .from('staff_members')
+            .select('id, referent_id')
+            .eq('id', staffMemberId)
+            .eq('owner_promoter_id', 'lollo')
+            .maybeSingle();
+          if (!ownMember || ownMember.referent_id !== callerManagerRef.id) {
+            return jsonResponse({ error: 'Puoi abilitare solo PR del tuo team' }, 403, origin);
+          }
+        } else if (newPrName || displayName) {
+          const { data: createdMember, error: mErr } = await admin
+            .from('staff_members')
+            .insert({
+              owner_promoter_id: 'lollo',
+              full_name: newPrName || displayName,
+              nickname: '',
+              referent_id: callerManagerRef.id,
+            })
+            .select('id')
+            .single();
+          if (mErr || !createdMember) {
+            return jsonResponse({ error: mErr?.message || 'Impossibile creare profilo PR' }, 400, origin);
+          }
+          staffMemberId = createdMember.id;
+        }
       }
 
       let email = String(body.email || '').trim().toLowerCase();
@@ -146,6 +195,9 @@ Deno.serve(async (req) => {
           display_name: displayName,
           email,
           color,
+          avatar_url: avatarUrl,
+          is_manager: isManager,
+          parent_referent_id: parentReferentId,
           assigned_venue_ids: assignedVenueIds,
           audit_sample_rate: auditSampleRate,
           is_active: true,
@@ -179,16 +231,28 @@ Deno.serve(async (req) => {
       if (fetchErr || !existing) {
         return jsonResponse({ error: 'Referente non trovato' }, 404, origin);
       }
+      if (callerManagerRef && existing.parent_referent_id !== callerManagerRef.id) {
+        return jsonResponse({ error: 'Puoi modificare solo i referenti che hai abilitato' }, 403, origin);
+      }
 
       const patch: Record<string, unknown> = {};
       if (typeof body.display_name === 'string' && body.display_name.trim()) {
         patch.display_name = body.display_name.trim();
       }
-      if ('staff_member_id' in body) {
+      if ('staff_member_id' in body && isLollo) {
         patch.staff_member_id = body.staff_member_id ? String(body.staff_member_id) : null;
       }
       if (typeof body.color === 'string' && body.color.trim()) {
         patch.color = body.color.trim();
+      }
+      if ('avatar_url' in body) {
+        patch.avatar_url =
+          typeof body.avatar_url === 'string' && body.avatar_url.trim()
+            ? body.avatar_url.trim()
+            : null;
+      }
+      if (typeof body.is_manager === 'boolean' && isLollo) {
+        patch.is_manager = body.is_manager;
       }
       if (Array.isArray(body.assigned_venue_ids)) {
         patch.assigned_venue_ids = body.assigned_venue_ids.map(String);
@@ -259,12 +323,15 @@ Deno.serve(async (req) => {
 
       const { data: existing } = await admin
         .from('reverse_referents')
-        .select('id, user_id, email')
+        .select('id, user_id, email, parent_referent_id')
         .eq('id', id)
         .maybeSingle();
 
       if (!existing) {
         return jsonResponse({ error: 'Referente non trovato' }, 404, origin);
+      }
+      if (callerManagerRef && existing.parent_referent_id !== callerManagerRef.id) {
+        return jsonResponse({ error: 'Puoi eliminare solo i referenti che hai abilitato' }, 403, origin);
       }
       if (
         existing.email?.toLowerCase() === 'lollo@lollociccio.app' ||

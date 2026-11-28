@@ -123,15 +123,15 @@ export function useReferentPortal(
         .update({ status, referent_notes: referentNotes })
         .eq('id', taskId);
       if (updErr) {
-        toast.error(updErr.message || 'Impossibile aggiornare il compito');
+        toast.error(updErr.message || 'Impossibile aggiornare il task');
         return false;
       }
       toast.success(
         status === 'completato'
-          ? 'Compito completato!'
+          ? 'Task completato!'
           : status === 'in_corso'
-            ? 'Compito segnato in corso'
-            : 'Compito aggiornato'
+            ? 'Task segnato in corso'
+            : 'Task aggiornato'
       );
       await fetchPortal(true);
       return true;
@@ -747,6 +747,82 @@ export function useReferentPortal(
     ]
   );
 
+  const createManagedReferent = useCallback(
+    async (payload: {
+      display_name: string;
+      pin: string;
+      staff_member_id: string | null;
+      new_pr_name?: string;
+      color: string;
+      avatar_url?: string | null;
+      assigned_venue_ids: string[];
+    }): Promise<boolean> => {
+      if (previewReferentId) {
+        toast.info('Anteprima in sola lettura');
+        return false;
+      }
+      const { data: res, error: fnErr } = await supabase.functions.invoke('manage-reverse-referents', {
+        body: { action: 'create', ...payload },
+      });
+      if (fnErr || res?.error) {
+        toast.error(res?.error || fnErr?.message || 'Impossibile abilitare il referente');
+        return false;
+      }
+      toast.success(`Referente "${payload.display_name}" abilitato`);
+      await fetchPortal(true);
+      return true;
+    },
+    [previewReferentId, fetchPortal]
+  );
+
+  const updateManagedReferent = useCallback(
+    async (payload: {
+      id: string;
+      display_name?: string;
+      pin?: string;
+      color?: string;
+      avatar_url?: string | null;
+      assigned_venue_ids?: string[];
+      is_active?: boolean;
+    }): Promise<boolean> => {
+      if (previewReferentId) {
+        toast.info('Anteprima in sola lettura');
+        return false;
+      }
+      const { data: res, error: fnErr } = await supabase.functions.invoke('manage-reverse-referents', {
+        body: { action: 'update', ...payload },
+      });
+      if (fnErr || res?.error) {
+        toast.error(res?.error || fnErr?.message || 'Impossibile aggiornare il referente');
+        return false;
+      }
+      toast.success('Referente aggiornato');
+      await fetchPortal(true);
+      return true;
+    },
+    [previewReferentId, fetchPortal]
+  );
+
+  const deleteManagedReferent = useCallback(
+    async (id: string): Promise<boolean> => {
+      if (previewReferentId) {
+        toast.info('Anteprima in sola lettura');
+        return false;
+      }
+      const { data: res, error: fnErr } = await supabase.functions.invoke('manage-reverse-referents', {
+        body: { action: 'delete', id },
+      });
+      if (fnErr || res?.error) {
+        toast.error(res?.error || fnErr?.message || 'Impossibile eliminare il referente');
+        return false;
+      }
+      toast.success('Referente eliminato');
+      await fetchPortal(true);
+      return true;
+    },
+    [previewReferentId, fetchPortal]
+  );
+
   return {
     data,
     loading,
@@ -759,5 +835,8 @@ export function useReferentPortal(
     quickCreateMember,
     fetchPortal,
     updateMyTask,
+    createManagedReferent,
+    updateManagedReferent,
+    deleteManagedReferent,
   };
 }

@@ -98,6 +98,8 @@ export function useReverseReferentsAdmin(enabled: boolean) {
       email?: string;
       staff_member_id: string | null;
       color: string;
+      avatar_url?: string | null;
+      is_manager?: boolean;
       assigned_venue_ids: string[];
       audit_sample_rate: number;
       notes?: string;
@@ -114,7 +116,11 @@ export function useReverseReferentsAdmin(enabled: boolean) {
         toast.error(String(data.error));
         return null;
       }
-      toast.success(`Referente "${payload.display_name}" creato`);
+      toast.success(
+        payload.is_manager
+          ? `Gestore "${payload.display_name}" creato`
+          : `Referente "${payload.display_name}" creato`
+      );
       await fetchAll(true);
       return (data?.referent as ReverseReferent) || null;
     },
@@ -128,6 +134,8 @@ export function useReverseReferentsAdmin(enabled: boolean) {
       pin?: string;
       staff_member_id?: string | null;
       color?: string;
+      avatar_url?: string | null;
+      is_manager?: boolean;
       assigned_venue_ids?: string[];
       audit_sample_rate?: number;
       is_active?: boolean;
@@ -188,10 +196,10 @@ export function useReverseReferentsAdmin(enabled: boolean) {
         created_by: 'lollo_app',
       });
       if (error) {
-        toast.error(error.message || 'Errore creazione compito');
+        toast.error(error.message || 'Errore creazione task');
         return false;
       }
-      toast.success('Compito aggiunto');
+      toast.success('Task aggiunto');
       await fetchAll(true);
       return true;
     },
@@ -215,7 +223,7 @@ export function useReverseReferentsAdmin(enabled: boolean) {
     ): Promise<boolean> => {
       const { error } = await supabase.from('reverse_tasks').update(patch).eq('id', id);
       if (error) {
-        toast.error(error.message || 'Errore aggiornamento compito');
+        toast.error(error.message || 'Errore aggiornamento task');
         return false;
       }
       await fetchAll(true);
@@ -228,10 +236,10 @@ export function useReverseReferentsAdmin(enabled: boolean) {
     async (id: string): Promise<boolean> => {
       const { error } = await supabase.from('reverse_tasks').delete().eq('id', id);
       if (error) {
-        toast.error(error.message || 'Errore eliminazione compito');
+        toast.error(error.message || 'Errore eliminazione task');
         return false;
       }
-      toast.success('Compito eliminato');
+      toast.success('Task eliminato');
       await fetchAll(true);
       return true;
     },
@@ -268,10 +276,10 @@ export function useReverseReferentsAdmin(enabled: boolean) {
         })
         .eq('id', id);
       if (error) {
-        toast.error(error.message || 'Errore riapertura compito');
+        toast.error(error.message || 'Errore riapertura task');
         return false;
       }
-      toast.success('Compito respinto e rimandato al referente');
+      toast.success('Task respinto e rimandato al referente');
       await fetchAll(true);
       return true;
     },

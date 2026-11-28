@@ -791,7 +791,7 @@ export function StaffWorkspace({
     <div className="min-h-[calc(100dvh-56px)] lg:min-h-dvh flex flex-col">
       {/* SECTION 4: REFERENTI REVERSE (Lollo-only) */}
       {section === 'referents' && ownerPromoterId === 'lollo' && referentsAdmin && (
-        <div className="mx-auto max-w-5xl px-4 lg:px-6 py-4">
+        <div className="w-full mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 pt-5 pb-28 lg:pb-12">
           <ReverseReferentsAdminPanel
             admin={referentsAdmin}
             members={staffData.members}

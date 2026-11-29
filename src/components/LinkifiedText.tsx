@@ -1,5 +1,3 @@
-import type { MouseEvent } from 'react';
-
 const URL_REGEX = /(https?:\/\/[^\s<>"')]+)/g;
 const IG_RESERVED_PATHS = new Set([
   'p',
@@ -37,24 +35,12 @@ function isMobileDevice(): boolean {
 
 /**
  * Renders plain text with clickable URLs.
- * Instagram profile links attempt to open directly in the native Instagram app on mobile devices.
+ * On mobile, Instagram profile links use the native `instagram://user?username=...` scheme
+ * so tapping them opens the Instagram app directly.
  */
 export function LinkifiedText({ text }: { text: string }) {
   const parts = text.split(URL_REGEX);
-
-  const handleLinkClick = (e: MouseEvent<HTMLAnchorElement>, url: string, igUsername: string | null) => {
-    if (!igUsername || !isMobileDevice()) return;
-
-    e.preventDefault();
-    const deepLink = `instagram://user?username=${encodeURIComponent(igUsername)}`;
-    window.location.href = deepLink;
-
-    window.setTimeout(() => {
-      if (typeof document !== 'undefined' && !document.hidden) {
-        window.open(url, '_blank', 'noopener,noreferrer');
-      }
-    }, 650);
-  };
+  const mobile = isMobileDevice();
 
   return (
     <>
@@ -63,14 +49,17 @@ export function LinkifiedText({ text }: { text: string }) {
           return <span key={idx}>{part}</span>;
         }
         const igUsername = extractInstagramUsername(part);
+        const useNativeIg = Boolean(igUsername && mobile);
+        const href = useNativeIg
+          ? `instagram://user?username=${encodeURIComponent(igUsername!)}`
+          : part;
+
         return (
           <a
             key={idx}
-            href={part}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => handleLinkClick(e, part, igUsername)}
-            className="underline underline-offset-2 font-medium break-all transition-opacity hover:opacity-80"
+            href={href}
+            {...(useNativeIg ? {} : { target: '_blank', rel: 'noopener noreferrer' })}
+            className="underline underline-offset-2 font-medium break-all transition-opacity hover:opacity-80 cursor-pointer"
             style={{ color: 'var(--accent)' }}
           >
             {part}

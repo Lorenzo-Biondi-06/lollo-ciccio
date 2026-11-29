@@ -39,6 +39,7 @@ export function useReverseReferentsAdmin(enabled: boolean) {
           supabase
             .from('reverse_tasks')
             .select('*')
+            .order('sort_order', { ascending: true })
             .order('created_at', { ascending: false }),
         ]);
 
@@ -190,6 +191,13 @@ export function useReverseReferentsAdmin(enabled: boolean) {
       event_id: string | null;
       due_date: string | null;
       priority: ReverseTaskPriority;
+      is_personal?: boolean;
+      sort_order?: number;
+      area?: string;
+      target_venue?: string;
+      marketing_goal?: string;
+      waiting_on?: string;
+      status?: ReverseTaskStatus;
     }): Promise<boolean> => {
       const { error } = await supabase.from('reverse_tasks').insert({
         ...payload,
@@ -199,7 +207,7 @@ export function useReverseReferentsAdmin(enabled: boolean) {
         toast.error(error.message || 'Errore creazione task');
         return false;
       }
-      toast.success('Task aggiunto');
+      toast.success(payload.is_personal ? 'Task personale aggiunto' : 'Task aggiunto');
       await fetchAll(true);
       return true;
     },
@@ -219,6 +227,12 @@ export function useReverseReferentsAdmin(enabled: boolean) {
         priority: ReverseTaskPriority;
         status: ReverseTaskStatus;
         admin_notes: string;
+        is_personal: boolean;
+        sort_order: number;
+        area: string;
+        target_venue: string;
+        marketing_goal: string;
+        waiting_on: string;
       }>
     ): Promise<boolean> => {
       const { error } = await supabase.from('reverse_tasks').update(patch).eq('id', id);

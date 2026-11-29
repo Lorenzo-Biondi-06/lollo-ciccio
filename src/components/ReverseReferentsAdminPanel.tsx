@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Copy,
   Crown,
   Eye,
@@ -17,8 +18,10 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   ShieldAlert,
   Sparkles,
+  Target,
   Trash2,
   UserPlus,
   Users,
@@ -40,7 +43,7 @@ import type {
   ReverseTaskPriority,
 } from '../types/referents';
 
-type AdminSubTab = 'audit' | 'tasks' | 'accounts';
+type AdminSubTab = 'my_tasks' | 'audit' | 'tasks' | 'accounts';
 
 const AVATAR_COLORS = [
   '#34C759',
@@ -82,8 +85,15 @@ const CATEGORY_META: Record<ReverseTaskCategory, { label: string; bg: string; co
 const STATUS_META: Record<ReverseTask['status'], { label: string; bg: string; color: string }> = {
   da_fare: { label: 'Da fare', bg: 'var(--bg-surface-secondary)', color: 'var(--ink-secondary)' },
   in_corso: { label: 'In corso', bg: 'var(--accent-subtle)', color: 'var(--accent)' },
+  in_attesa: { label: 'In attesa terzi', bg: 'var(--status-amber-bg)', color: 'var(--status-amber)' },
   completato: { label: 'Completato', bg: 'var(--status-green-bg)', color: 'var(--status-green)' },
   respinto: { label: 'Respinto', bg: 'var(--status-red-bg)', color: 'var(--status-red)' },
+};
+
+const PRIORITY_META: Record<ReverseTaskPriority, { label: string; bg: string; color: string; rank: number }> = {
+  alta: { label: 'Alta', bg: 'var(--status-red-bg)', color: 'var(--status-red)', rank: 0 },
+  normale: { label: 'Normale', bg: 'var(--accent-subtle)', color: 'var(--accent)', rank: 1 },
+  bassa: { label: 'Bassa', bg: 'var(--bg-surface-secondary)', color: 'var(--ink-secondary)', rank: 2 },
 };
 
 export function ReverseReferentsAdminPanel({
@@ -100,7 +110,7 @@ export function ReverseReferentsAdminPanel({
   onPreviewReferent: (referentId: string) => void;
 }) {
   const [subTab, setSubTab] = useState<AdminSubTab>(() =>
-    admin.pendingAuditCount > 0 ? 'audit' : 'tasks'
+    admin.pendingAuditCount > 0 ? 'audit' : 'my_tasks'
   );
 
   // Referent Modal State
@@ -127,10 +137,17 @@ export function ReverseReferentsAdminPanel({
   // Task Modal State
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<ReverseTask | null>(null);
+  const [taskIsPersonal, setTaskIsPersonal] = useState(false);
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDesc, setTaskDesc] = useState('');
   const [taskCategory, setTaskCategory] = useState<ReverseTaskCategory>('compito');
   const [taskPriority, setTaskPriority] = useState<ReverseTaskPriority>('normale');
+  const [taskStatus, setTaskStatus] = useState<ReverseTask['status']>('da_fare');
+  const [taskSortOrder, setTaskSortOrder] = useState<string>('');
+  const [taskArea, setTaskArea] = useState('');
+  const [taskTargetVenue, setTaskTargetVenue] = useState('');
+  const [taskMarketingGoal, setTaskMarketingGoal] = useState('');
+  const [taskWaitingOn, setTaskWaitingOn] = useState('');
   const [taskAssignee, setTaskAssignee] = useState<string>('');
   const [taskEventId, setTaskEventId] = useState<string>('');
   const [taskDueDate, setTaskDueDate] = useState<string>('');
@@ -140,7 +157,8 @@ export function ReverseReferentsAdminPanel({
   const [rejectingTaskId, setRejectingTaskId] = useState<string | null>(null);
   const [rejectNote, setRejectNote] = useState('');
 
-  // Task filter
+  // Task filters
+  const [myTaskFilter, setMyTaskFilter] = useState<'OPEN' | 'WAITING' | 'DONE' | 'ALL'>('OPEN');
   const [taskFilter, setTaskFilter] = useState<'OPEN' | 'DONE' | 'ALL'>('OPEN');
 
   const activeVenues = useMemo(() => venues.filter((v) => !v.is_archived), [venues]);
@@ -292,24 +310,40 @@ export function ReverseReferentsAdminPanel({
     }
   };
 
-  const openCreateTask = () => {
+  const openCreateTask = (personalDefault = subTab === 'my_tasks') => {
     setEditingTask(null);
+    setTaskIsPersonal(personalDefault);
     setTaskTitle('');
     setTaskDesc('');
-    setTaskCategory('lista_pr');
+    setTaskCategory(personalDefault ? 'compito' : 'lista_pr');
     setTaskPriority('normale');
+    setTaskStatus('da_fare');
+    setTaskSortOrder(
+      personalDefault ? String(personalTasks.length + 1) : ''
+    );
+    setTaskArea('');
+    setTaskTargetVenue('');
+    setTaskMarketingGoal('');
+    setTaskWaitingOn('');
     setTaskAssignee('');
     setTaskEventId('');
     setTaskDueDate('');
     setTaskModalOpen(true);
   };
 
-  const openEditTask = (t: ReverseTask) => {
+  const openEditTask = (t: ReverseTask, forceDelegateToReferents = false) => {
     setEditingTask(t);
+    setTaskIsPersonal(forceDelegateToReferents ? false : Boolean(t.is_personal));
     setTaskTitle(t.title);
     setTaskDesc(t.description);
     setTaskCategory(t.category);
     setTaskPriority(t.priority);
+    setTaskStatus(forceDelegateToReferents ? 'da_fare' : t.status);
+    setTaskSortOrder(t.sort_order && t.sort_order > 0 ? String(t.sort_order) : '');
+    setTaskArea(t.area || '');
+    setTaskTargetVenue(t.target_venue || '');
+    setTaskMarketingGoal(t.marketing_goal || '');
+    setTaskWaitingOn(t.waiting_on || '');
     setTaskAssignee(t.assigned_referent_id || '');
     setTaskEventId(t.event_id || '');
     setTaskDueDate(t.due_date || '');
@@ -320,26 +354,48 @@ export function ReverseReferentsAdminPanel({
     if (!taskTitle.trim()) return;
     setTaskSaving(true);
     try {
+      const parsedOrder = parseInt(taskSortOrder, 10);
+      const sortOrderVal = Number.isFinite(parsedOrder) && parsedOrder >= 0 ? parsedOrder : 0;
+
       if (editingTask) {
         const ok = await admin.updateTask(editingTask.id, {
+          is_personal: taskIsPersonal,
           title: taskTitle.trim(),
           description: taskDesc.trim(),
-          category: taskCategory,
+          category: taskIsPersonal ? 'compito' : taskCategory,
           priority: taskPriority,
-          assigned_referent_id: taskAssignee || null,
-          event_id: taskEventId || null,
-          due_date: taskDueDate || null,
+          status: taskIsPersonal ? taskStatus : editingTask.is_personal ? 'da_fare' : editingTask.status,
+          sort_order: sortOrderVal,
+          area: taskArea.trim(),
+          target_venue: taskTargetVenue.trim(),
+          marketing_goal: taskMarketingGoal.trim(),
+          waiting_on: taskWaitingOn.trim(),
+          assigned_referent_id: taskIsPersonal ? null : taskAssignee || null,
+          event_id: taskIsPersonal ? null : taskEventId || null,
+          due_date: taskIsPersonal ? null : taskDueDate || null,
         });
-        if (ok) setTaskModalOpen(false);
+        if (ok) {
+          if (editingTask.is_personal && !taskIsPersonal) {
+            toast.success('Task assegnato ai referenti Reverse!');
+          }
+          setTaskModalOpen(false);
+        }
       } else {
         const ok = await admin.createTask({
+          is_personal: taskIsPersonal,
           title: taskTitle.trim(),
           description: taskDesc.trim(),
-          category: taskCategory,
+          category: taskIsPersonal ? 'compito' : taskCategory,
           priority: taskPriority,
-          assigned_referent_id: taskAssignee || null,
-          event_id: taskEventId || null,
-          due_date: taskDueDate || null,
+          status: taskIsPersonal ? taskStatus : 'da_fare',
+          sort_order: sortOrderVal,
+          area: taskArea.trim(),
+          target_venue: taskTargetVenue.trim(),
+          marketing_goal: taskMarketingGoal.trim(),
+          waiting_on: taskWaitingOn.trim(),
+          assigned_referent_id: taskIsPersonal ? null : taskAssignee || null,
+          event_id: taskIsPersonal ? null : taskEventId || null,
+          due_date: taskIsPersonal ? null : taskDueDate || null,
         });
         if (ok) setTaskModalOpen(false);
       }
@@ -348,13 +404,42 @@ export function ReverseReferentsAdminPanel({
     }
   };
 
+  const personalTasks = useMemo(() => {
+    return admin.tasks
+      .filter((t) => Boolean(t.is_personal))
+      .slice()
+      .sort((a, b) => {
+        const aDone = a.status === 'completato' ? 1 : 0;
+        const bDone = b.status === 'completato' ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        const aOrd = a.sort_order && a.sort_order > 0 ? a.sort_order : 9999;
+        const bOrd = b.sort_order && b.sort_order > 0 ? b.sort_order : 9999;
+        if (aOrd !== bOrd) return aOrd - bOrd;
+        return PRIORITY_META[a.priority].rank - PRIORITY_META[b.priority].rank;
+      });
+  }, [admin.tasks]);
+
+  const filteredPersonalTasks = useMemo(() => {
+    return personalTasks.filter((t) => {
+      if (myTaskFilter === 'OPEN') return t.status !== 'completato';
+      if (myTaskFilter === 'WAITING') return t.status === 'in_attesa' || Boolean(t.waiting_on?.trim());
+      if (myTaskFilter === 'DONE') return t.status === 'completato';
+      return true;
+    });
+  }, [personalTasks, myTaskFilter]);
+
+  const referentTasks = useMemo(
+    () => admin.tasks.filter((t) => !t.is_personal),
+    [admin.tasks]
+  );
+
   const filteredTasks = useMemo(() => {
-    return admin.tasks.filter((t) => {
+    return referentTasks.filter((t) => {
       if (taskFilter === 'OPEN') return t.status !== 'completato';
       if (taskFilter === 'DONE') return t.status === 'completato';
       return true;
     });
-  }, [admin.tasks, taskFilter]);
+  }, [referentTasks, taskFilter]);
 
   const auditedHistory = useMemo(
     () => admin.tasks.filter((t) => t.audit_status === 'verified' || t.audit_status === 'rejected'),
@@ -370,13 +455,20 @@ export function ReverseReferentsAdminPanel({
           onChange={setSubTab}
           options={[
             {
+              value: 'my_tasks',
+              label: `Mie Task (${personalTasks.filter((t) => t.status !== 'completato').length})`,
+            },
+            {
+              value: 'tasks',
+              label: `Task Ref (${referentTasks.filter((t) => t.status !== 'completato').length})`,
+            },
+            {
               value: 'audit',
               label:
                 admin.pendingAuditCount > 0
                   ? `Supervisione (${admin.pendingAuditCount})`
                   : 'Supervisione',
             },
-            { value: 'tasks', label: `Task (${admin.tasks.filter((t) => t.status !== 'completato').length})` },
             { value: 'accounts', label: `Account (${admin.referents.length})` },
           ]}
         />
@@ -384,7 +476,7 @@ export function ReverseReferentsAdminPanel({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={openCreateTask}
+            onClick={() => openCreateTask(subTab === 'my_tasks')}
             className="inline-flex items-center gap-1.5 rounded-[10px] px-3 py-2 text-[13px] font-semibold apple-press cursor-pointer"
             style={{
               backgroundColor: 'var(--bg-surface)',
@@ -406,6 +498,280 @@ export function ReverseReferentsAdminPanel({
           </button>
         </div>
       </div>
+
+      {/* 0. LE MIE TASK (SOLO LOLLO) */}
+      {subTab === 'my_tasks' && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="inline-flex items-center gap-1 rounded-[10px] p-1 overflow-x-auto max-w-full"
+              style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
+            >
+              {(
+                [
+                  { id: 'OPEN', label: 'Attive' },
+                  { id: 'WAITING', label: 'Attese terze' },
+                  { id: 'DONE', label: 'Completate' },
+                  { id: 'ALL', label: 'Tutte' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setMyTaskFilter(f.id)}
+                  className="rounded-[8px] px-2.5 py-1 text-[12px] font-semibold cursor-pointer apple-press whitespace-nowrap"
+                  style={{
+                    backgroundColor: myTaskFilter === f.id ? 'var(--bg-surface)' : 'transparent',
+                    color: myTaskFilter === f.id ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+                    boxShadow: myTaskFilter === f.id ? 'var(--shadow-card)' : 'none',
+                  }}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <span className="inline-flex items-center gap-1.5 text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
+              <Clock className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+              Ordine strategico: avvia prima le attese terze
+            </span>
+          </div>
+
+          {filteredPersonalTasks.length === 0 ? (
+            <div
+              className="rounded-[16px] p-8 text-center"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                boxShadow: 'var(--shadow-card)',
+              }}
+            >
+              <ListChecks className="mx-auto h-8 w-8 opacity-40" aria-hidden="true" />
+              <div className="mt-2 text-[15px] font-semibold">Nessun task personale in questa vista</div>
+              <p className="mt-1 text-[13px]" style={{ color: 'var(--ink-secondary)' }}>
+                Le tue task personali sono visibili solo a te. Quando vuoi, puoi assegnarle ai referenti.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filteredPersonalTasks.map((task) => {
+                const st = STATUS_META[task.status];
+                const pr = PRIORITY_META[task.priority];
+                const isDone = task.status === 'completato';
+
+                return (
+                  <div
+                    key={task.id}
+                    className="rounded-[15px] p-4 space-y-2.5"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      boxShadow: 'var(--shadow-card)',
+                      opacity: isDone ? 0.72 : 1,
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {Boolean(task.sort_order && task.sort_order > 0) && (
+                            <span
+                              className="rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums"
+                              style={{
+                                backgroundColor: 'var(--ink-primary)',
+                                color: 'var(--bg-surface)',
+                              }}
+                            >
+                              #{task.sort_order}
+                            </span>
+                          )}
+                          <span
+                            className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                            style={{ backgroundColor: pr.bg, color: pr.color }}
+                          >
+                            Priorità {pr.label}
+                          </span>
+                          <span
+                            className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                            style={{ backgroundColor: st.bg, color: st.color }}
+                          >
+                            {st.label}
+                          </span>
+                          {task.area && (
+                            <span
+                              className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                              style={{
+                                backgroundColor: 'var(--bg-surface-secondary)',
+                                color: 'var(--ink-secondary)',
+                              }}
+                            >
+                              {task.area}
+                            </span>
+                          )}
+                        </div>
+
+                        <h4
+                          className={`mt-1.5 text-[15px] font-semibold ${
+                            isDone ? 'line-through' : ''
+                          }`}
+                        >
+                          {task.title}
+                        </h4>
+
+                        {task.description && (
+                          <p
+                            className="mt-1 whitespace-pre-wrap text-[13px]"
+                            style={{ color: 'var(--ink-secondary)' }}
+                          >
+                            <LinkifiedText text={task.description} />
+                          </p>
+                        )}
+
+                        {(task.waiting_on || task.target_venue || task.marketing_goal) && (
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                            {task.waiting_on && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-[8px] px-2 py-1 font-semibold"
+                                style={{
+                                  backgroundColor: 'var(--status-amber-bg)',
+                                  color: 'var(--status-amber)',
+                                }}
+                              >
+                                <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                Attesa terza: {task.waiting_on}
+                              </span>
+                            )}
+                            {task.target_venue && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-[8px] px-2 py-1 font-medium"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface-secondary)',
+                                  color: 'var(--ink-secondary)',
+                                }}
+                              >
+                                <Target className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                {task.target_venue}
+                              </span>
+                            )}
+                            {task.marketing_goal && (
+                              <span
+                                className="rounded-[8px] px-2 py-1 font-medium"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface-secondary)',
+                                  color: 'var(--ink-secondary)',
+                                }}
+                              >
+                                Obiettivo: {task.marketing_goal}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditTask(task, true)}
+                          title="Assegna a Referenti Reverse"
+                          aria-label="Assegna a Referenti Reverse"
+                          className="flex h-8 w-8 items-center justify-center rounded-[8px] apple-press cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--accent-subtle)',
+                            color: 'var(--accent)',
+                          }}
+                        >
+                          <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditTask(task)}
+                          aria-label="Modifica task"
+                          className="flex h-8 w-8 items-center justify-center rounded-[8px] apple-press cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--bg-surface-secondary)',
+                            color: 'var(--ink-secondary)',
+                          }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => admin.deleteTask(task.id)}
+                          aria-label="Elimina task"
+                          className="flex h-8 w-8 items-center justify-center rounded-[8px] apple-press cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--status-red-bg)',
+                            color: 'var(--status-red)',
+                          }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Quick Status Switcher */}
+                    <div
+                      className="pt-2 flex flex-wrap items-center justify-between gap-2"
+                      style={{ borderTop: '0.5px solid var(--separator)' }}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'da_fare', label: 'Da fare' },
+                            { id: 'in_corso', label: 'In corso' },
+                            { id: 'in_attesa', label: 'In attesa terzi' },
+                            { id: 'completato', label: 'Completato' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = task.status === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => admin.updateTask(task.id, { status: opt.id })}
+                              className="inline-flex items-center gap-1 rounded-[8px] px-2.5 py-1 text-[11.5px] font-semibold apple-press cursor-pointer"
+                              style={{
+                                backgroundColor: active
+                                  ? opt.id === 'completato'
+                                    ? 'var(--status-green-bg)'
+                                    : opt.id === 'in_attesa'
+                                      ? 'var(--status-amber-bg)'
+                                      : 'var(--accent-subtle)'
+                                  : 'var(--bg-surface-secondary)',
+                                color: active
+                                  ? opt.id === 'completato'
+                                    ? 'var(--status-green)'
+                                    : opt.id === 'in_attesa'
+                                      ? 'var(--status-amber)'
+                                      : 'var(--accent)'
+                                  : 'var(--ink-secondary)',
+                              }}
+                            >
+                              {opt.id === 'completato' && (
+                                <Check className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => openEditTask(task, true)}
+                        className="inline-flex items-center gap-1 rounded-[8px] px-2.5 py-1 text-[11.5px] font-semibold apple-press cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--accent-subtle)',
+                          color: 'var(--accent)',
+                        }}
+                      >
+                        <Send className="h-3 w-3" aria-hidden="true" />
+                        Passa ai Referenti
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 1. SUPERVISIONE A CAMPIONE */}
       {subTab === 'audit' && (
@@ -1506,9 +1872,32 @@ export function ReverseReferentsAdminPanel({
       <AppleModal
         open={taskModalOpen}
         onClose={() => setTaskModalOpen(false)}
-        title={editingTask ? 'Modifica task' : 'Nuovo task / Lista PR'}
+        title={
+          editingTask
+            ? taskIsPersonal
+              ? 'Modifica task personale'
+              : 'Assegna / Modifica task referenti'
+            : taskIsPersonal
+              ? 'Nuovo task personale'
+              : 'Nuovo task / Lista PR'
+        }
       >
         <div className="space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              Destinatario
+            </span>
+            <SegmentedControl
+              size="sm"
+              value={taskIsPersonal ? 'personal' : 'referents'}
+              onChange={(val) => setTaskIsPersonal(val === 'personal')}
+              options={[
+                { value: 'personal', label: 'Mie Task (Solo io)' },
+                { value: 'referents', label: 'Referenti Reverse' },
+              ]}
+            />
+          </div>
+
           <div className="space-y-1.5">
             <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
               Titolo
@@ -1517,7 +1906,11 @@ export function ReverseReferentsAdminPanel({
               type="text"
               value={taskTitle}
               onChange={(e) => setTaskTitle(e.target.value)}
-              placeholder="Es. Lista PR nuovi da contattare per sabato"
+              placeholder={
+                taskIsPersonal
+                  ? 'Es. Acquistare macchinina per uscita bottiglie'
+                  : 'Es. Lista PR nuovi da contattare per sabato'
+              }
               className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
               style={{
                 backgroundColor: 'var(--bg-surface-secondary)',
@@ -1528,13 +1921,17 @@ export function ReverseReferentsAdminPanel({
 
           <div className="space-y-1.5">
             <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-              Dettagli / Elenco PR
+              {taskIsPersonal ? 'Dettagli operativi' : 'Dettagli / Elenco PR'}
             </label>
             <textarea
-              rows={4}
+              rows={3}
               value={taskDesc}
               onChange={(e) => setTaskDesc(e.target.value)}
-              placeholder="Scrivi istruzioni o incolla l’elenco nomi da contattare…"
+              placeholder={
+                taskIsPersonal
+                  ? 'Note operative, dipendenze o istruzioni…'
+                  : 'Scrivi istruzioni o incolla l’elenco nomi da contattare…'
+              }
               className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none resize-y"
               style={{
                 backgroundColor: 'var(--bg-surface-secondary)',
@@ -1543,107 +1940,242 @@ export function ReverseReferentsAdminPanel({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="space-y-1.5">
-              <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-                Categoria
-              </label>
-              <select
-                value={taskCategory}
-                onChange={(e) => setTaskCategory(e.target.value as ReverseTaskCategory)}
-                className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-surface-secondary)',
-                  color: 'var(--ink-primary)',
-                }}
-              >
-                <option value="lista_pr">Lista PR</option>
-                <option value="compito">Task</option>
-                <option value="avviso">Avviso</option>
-              </select>
-            </div>
+          {taskIsPersonal ? (
+            <>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="space-y-1.5">
+                  <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                    Ordine (#)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={taskSortOrder}
+                    onChange={(e) => setTaskSortOrder(e.target.value)}
+                    placeholder="1"
+                    className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none tabular-nums"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-secondary)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  />
+                </div>
 
-            <div className="space-y-1.5">
-              <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-                Priorità
-              </label>
-              <select
-                value={taskPriority}
-                onChange={(e) => setTaskPriority(e.target.value as ReverseTaskPriority)}
-                className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-surface-secondary)',
-                  color: 'var(--ink-primary)',
-                }}
-              >
-                <option value="bassa">Bassa</option>
-                <option value="normale">Normale</option>
-                <option value="alta">Alta</option>
-              </select>
-            </div>
-          </div>
+                <div className="space-y-1.5">
+                  <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                    Priorità
+                  </label>
+                  <select
+                    value={taskPriority}
+                    onChange={(e) => setTaskPriority(e.target.value as ReverseTaskPriority)}
+                    className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-secondary)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  >
+                    <option value="alta">Alta</option>
+                    <option value="normale">Normale</option>
+                    <option value="bassa">Bassa</option>
+                  </select>
+                </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div className="space-y-1.5">
-              <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-                Assegnato a
-              </label>
-              <select
-                value={taskAssignee}
-                onChange={(e) => setTaskAssignee(e.target.value)}
-                className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-surface-secondary)',
-                  color: 'var(--ink-primary)',
-                }}
-              >
-                <option value="">Tutti i referenti Reverse</option>
-                {admin.referents.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.display_name}
-                  </option>
-                ))}
-              </select>
-            </div>
+                <div className="space-y-1.5">
+                  <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                    Stato
+                  </label>
+                  <select
+                    value={taskStatus}
+                    onChange={(e) => setTaskStatus(e.target.value as ReverseTask['status'])}
+                    className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-secondary)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  >
+                    <option value="da_fare">Da fare</option>
+                    <option value="in_corso">In corso</option>
+                    <option value="in_attesa">In attesa terzi</option>
+                    <option value="completato">Completato</option>
+                  </select>
+                </div>
+              </div>
 
-            <div className="space-y-1.5">
-              <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-                Serata collegata (opzionale)
-              </label>
-              <select
-                value={taskEventId}
-                onChange={(e) => setTaskEventId(e.target.value)}
-                className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-surface-secondary)',
-                  color: 'var(--ink-primary)',
-                }}
-              >
-                <option value="">Nessuna serata specifica</option>
-                {events.slice(0, 20).map((ev) => (
-                  <option key={ev.id} value={ev.id}>
-                    {formatDateDayMonth(ev.event_date)} · {ev.title}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1.5">
+                  <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                    Area / Fase
+                  </label>
+                  <input
+                    type="text"
+                    value={taskArea}
+                    onChange={(e) => setTaskArea(e.target.value)}
+                    placeholder="Es. 1. Strategia & Posizionamento"
+                    className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-secondary)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  />
+                </div>
 
-          <div className="space-y-1.5">
-            <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-              Scadenza (opzionale)
-            </label>
-            <input
-              type="date"
-              value={taskDueDate}
-              onChange={(e) => setTaskDueDate(e.target.value)}
-              className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
-              style={{
-                backgroundColor: 'var(--bg-surface-secondary)',
-                color: 'var(--ink-primary)',
-              }}
-            />
-          </div>
+                <div className="space-y-1.5">
+                  <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                    Target / Locale
+                  </label>
+                  <input
+                    type="text"
+                    value={taskTargetVenue}
+                    onChange={(e) => setTaskTargetVenue(e.target.value)}
+                    placeholder="Es. Forlì (Central)"
+                    className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-secondary)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                  Attesa terza (opzionale)
+                </label>
+                <input
+                  type="text"
+                  value={taskWaitingOn}
+                  onChange={(e) => setTaskWaitingOn(e.target.value)}
+                  placeholder="Es. Spedizione fornitore, Tipografia, Risposta Cristo…"
+                  className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-secondary)',
+                    color: 'var(--ink-primary)',
+                  }}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                  Obiettivo Marketing (opzionale)
+                </label>
+                <input
+                  type="text"
+                  value={taskMarketingGoal}
+                  onChange={(e) => setTaskMarketingGoal(e.target.value)}
+                  placeholder="Es. Coerenza IMC e difesa della Brand Image"
+                  className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-secondary)',
+                    color: 'var(--ink-primary)',
+                  }}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1.5">
+                  <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                    Categoria
+                  </label>
+                  <select
+                    value={taskCategory}
+                    onChange={(e) => setTaskCategory(e.target.value as ReverseTaskCategory)}
+                    className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-secondary)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  >
+                    <option value="lista_pr">Lista PR</option>
+                    <option value="compito">Task</option>
+                    <option value="avviso">Avviso</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                    Priorità
+                  </label>
+                  <select
+                    value={taskPriority}
+                    onChange={(e) => setTaskPriority(e.target.value as ReverseTaskPriority)}
+                    className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-secondary)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  >
+                    <option value="bassa">Bassa</option>
+                    <option value="normale">Normale</option>
+                    <option value="alta">Alta</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1.5">
+                  <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                    Assegnato a
+                  </label>
+                  <select
+                    value={taskAssignee}
+                    onChange={(e) => setTaskAssignee(e.target.value)}
+                    className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-secondary)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  >
+                    <option value="">Tutti i referenti Reverse</option>
+                    {admin.referents.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.display_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                    Serata collegata (opzionale)
+                  </label>
+                  <select
+                    value={taskEventId}
+                    onChange={(e) => setTaskEventId(e.target.value)}
+                    className="w-full rounded-[11px] px-3 py-2.5 text-[16px] md:text-[14px] outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-secondary)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  >
+                    <option value="">Nessuna serata specifica</option>
+                    {events.slice(0, 20).map((ev) => (
+                      <option key={ev.id} value={ev.id}>
+                        {formatDateDayMonth(ev.event_date)} · {ev.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[12px] font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                  Scadenza (opzionale)
+                </label>
+                <input
+                  type="date"
+                  value={taskDueDate}
+                  onChange={(e) => setTaskDueDate(e.target.value)}
+                  className="w-full rounded-[11px] px-3.5 py-2.5 text-[16px] md:text-[14px] outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-secondary)',
+                    color: 'var(--ink-primary)',
+                  }}
+                />
+              </div>
+            </>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -1661,7 +2193,13 @@ export function ReverseReferentsAdminPanel({
               className="inline-flex items-center gap-1.5 rounded-[11px] px-4 py-2.5 text-[14px] font-semibold text-white apple-press cursor-pointer disabled:opacity-50"
               style={{ backgroundColor: 'var(--accent)' }}
             >
-              {taskSaving ? 'Salvataggio…' : editingTask ? 'Salva modifiche' : 'Pubblica task'}
+              {taskSaving
+                ? 'Salvataggio…'
+                : editingTask
+                  ? 'Salva modifiche'
+                  : taskIsPersonal
+                    ? 'Salva task personale'
+                    : 'Pubblica task'}
             </button>
           </div>
         </div>

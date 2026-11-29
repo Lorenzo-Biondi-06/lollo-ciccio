@@ -10,7 +10,7 @@ import type { EventMode } from './index';
 
 export type ReverseTaskCategory = 'lista_pr' | 'compito' | 'avviso';
 export type ReverseTaskPriority = 'bassa' | 'normale' | 'alta';
-export type ReverseTaskStatus = 'da_fare' | 'in_corso' | 'completato' | 'respinto';
+export type ReverseTaskStatus = 'da_fare' | 'in_corso' | 'in_attesa' | 'completato' | 'respinto';
 export type ReverseAuditStatus = 'none' | 'pending' | 'verified' | 'rejected';
 
 export interface ReverseReferent {
@@ -58,6 +58,12 @@ export interface ReverseTask {
   admin_notes: string;
   audited_at?: string | null;
   created_by: 'lollo_app' | 'antigravity';
+  is_personal?: boolean;
+  sort_order?: number;
+  area?: string;
+  target_venue?: string;
+  marketing_goal?: string;
+  waiting_on?: string;
   created_at: string;
   updated_at: string;
 }

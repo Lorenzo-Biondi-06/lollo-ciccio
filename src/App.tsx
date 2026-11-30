@@ -1,7 +1,9 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { toast, Toaster } from 'sonner';
 import { supabase, TEAM_ACCOUNTS } from './lib/supabase';
+import { lazyWithRetry } from './lib/lazyWithRetry';
+import { ChunkErrorBoundary } from './components/ChunkErrorBoundary';
 import {
   getBiometricCapability,
   getLocalCredentialId,
@@ -24,22 +26,22 @@ import { NewEventModal } from './components/NewEventModal';
 import { SpotlightSearch } from './components/SpotlightSearch';
 import { TicketSmsIosModal } from './components/TicketSmsIosModal';
 
-const StaffWorkspace = lazy(() =>
+const StaffWorkspace = lazyWithRetry(() =>
   import('./components/StaffWorkspace').then((m) => ({ default: m.StaffWorkspace }))
 );
-const CashCollectionView = lazy(() =>
+const CashCollectionView = lazyWithRetry(() =>
   import('./components/CashCollectionView').then((m) => ({ default: m.CashCollectionView }))
 );
-const DashboardView = lazy(() =>
+const DashboardView = lazyWithRetry(() =>
   import('./components/DashboardView').then((m) => ({ default: m.DashboardView }))
 );
-const LedgerView = lazy(() =>
+const LedgerView = lazyWithRetry(() =>
   import('./components/LedgerView').then((m) => ({ default: m.LedgerView }))
 );
-const SettingsView = lazy(() =>
+const SettingsView = lazyWithRetry(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
-const ReferentWorkspace = lazy(() =>
+const ReferentWorkspace = lazyWithRetry(() =>
   import('./components/ReferentWorkspace').then((m) => ({ default: m.ReferentWorkspace }))
 );
 
@@ -77,7 +79,22 @@ export default function App() {
   const [newEventOpen, setNewEventOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [ticketSmsModalOpen, setTicketSmsModalOpen] = useState(false);
-  const [previewReferentId, setPreviewReferentId] = useState<string | null>(null);
+  const [previewReferentId, setPreviewReferentIdState] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem('lc_preview_referent_id');
+    } catch {
+      return null;
+    }
+  });
+  const setPreviewReferentId = (id: string | null) => {
+    setPreviewReferentIdState(id);
+    try {
+      if (id) sessionStorage.setItem('lc_preview_referent_id', id);
+      else sessionStorage.removeItem('lc_preview_referent_id');
+    } catch {
+      // ignore
+    }
+  };
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
   );
@@ -272,47 +289,52 @@ export default function App() {
             }
           }}
         />
-      ) : isReferent || previewReferentId ? (
-        <Suspense
-          fallback={
-            <div
-              className="min-h-dvh flex items-center justify-center"
-              style={{ backgroundColor: 'var(--bg-canvas)' }}
-            >
-              <div
-                className="h-6 w-6 animate-spin rounded-full border-2 border-t-transparent"
-                style={{ borderColor: 'var(--accent)', borderTopColor: 'transparent' }}
-              />
-            </div>
-          }
+      ) : isReferent || (ownerPromoterId === 'lollo' && previewReferentId) ? (
+        <ChunkErrorBoundary
+          onReset={isReferent ? undefined : () => setPreviewReferentId(null)}
+          resetLabel="Torna a Reverse"
         >
-          <ReferentWorkspace
-            previewReferentId={isReferent ? null : previewReferentId}
-            onExitPreview={isReferent ? undefined : () => setPreviewReferentId(null)}
-            isDark={isDark}
-            onToggleTheme={() => setPreference(isDark ? 'light' : 'dark')}
-            bioCap={bioCap}
-            hasLocalPasskey={Boolean(getLocalCredentialId(currentAccount.promoterId))}
-            onOpenBiometricSetup={isReferent ? () => setShowBioPrompt(true) : undefined}
-            onLogout={async () => {
-              markSessionUnlockedThisVisit(false);
-              setVisitUnlocked(false);
-              setPreviewReferentId(null);
-              await supabase.auth.signOut();
-              setSession(null);
-            }}
-          />
-          {isReferent && bioCap?.supported && (
-            <BiometricSetupModal
-              open={showBioPrompt}
-              onClose={() => setShowBioPrompt(false)}
-              promoterId={currentAccount.promoterId}
-              displayName={currentAccount.displayName}
-              capability={bioCap}
-              onEnrolled={() => setShowBioPrompt(false)}
+          <Suspense
+            fallback={
+              <div
+                className="min-h-dvh flex items-center justify-center"
+                style={{ backgroundColor: 'var(--bg-canvas)' }}
+              >
+                <div
+                  className="h-6 w-6 animate-spin rounded-full border-2 border-t-transparent"
+                  style={{ borderColor: 'var(--accent)', borderTopColor: 'transparent' }}
+                />
+              </div>
+            }
+          >
+            <ReferentWorkspace
+              previewReferentId={isReferent ? null : previewReferentId}
+              onExitPreview={isReferent ? undefined : () => setPreviewReferentId(null)}
+              isDark={isDark}
+              onToggleTheme={() => setPreference(isDark ? 'light' : 'dark')}
+              bioCap={bioCap}
+              hasLocalPasskey={Boolean(getLocalCredentialId(currentAccount.promoterId))}
+              onOpenBiometricSetup={isReferent ? () => setShowBioPrompt(true) : undefined}
+              onLogout={async () => {
+                markSessionUnlockedThisVisit(false);
+                setVisitUnlocked(false);
+                setPreviewReferentId(null);
+                await supabase.auth.signOut();
+                setSession(null);
+              }}
             />
-          )}
-        </Suspense>
+            {isReferent && bioCap?.supported && (
+              <BiometricSetupModal
+                open={showBioPrompt}
+                onClose={() => setShowBioPrompt(false)}
+                promoterId={currentAccount.promoterId}
+                displayName={currentAccount.displayName}
+                capability={bioCap}
+                onEnrolled={() => setShowBioPrompt(false)}
+              />
+            )}
+          </Suspense>
+        </ChunkErrorBoundary>
       ) : (
         <AppShell
           workspace={workspace}
@@ -408,16 +430,17 @@ export default function App() {
                 />
               )}
 
-              <Suspense
-                fallback={
-                  <div className="min-h-[60vh] flex items-center justify-center">
-                    <div
-                      className="h-6 w-6 animate-spin rounded-full border-2 border-t-transparent"
-                      style={{ borderColor: 'var(--accent)', borderTopColor: 'transparent' }}
-                    />
-                  </div>
-                }
-              >
+              <ChunkErrorBoundary>
+                <Suspense
+                  fallback={
+                    <div className="min-h-[60vh] flex items-center justify-center">
+                      <div
+                        className="h-6 w-6 animate-spin rounded-full border-2 border-t-transparent"
+                        style={{ borderColor: 'var(--accent)', borderTopColor: 'transparent' }}
+                      />
+                    </div>
+                  }
+                >
                 {(activeTab === 'staff_events' ||
                   activeTab === 'staff_ledger' ||
                   activeTab === 'staff_team' ||
@@ -563,7 +586,8 @@ export default function App() {
                     }}
                   />
                 )}
-              </Suspense>
+                </Suspense>
+              </ChunkErrorBoundary>
             </>
           )}
 

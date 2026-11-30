@@ -3,6 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { MotionConfig } from 'motion/react';
 import './index.css';
 import App from './App.tsx';
+import { reloadForStaleChunk } from './lib/lazyWithRetry';
+
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  reloadForStaleChunk();
+});
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

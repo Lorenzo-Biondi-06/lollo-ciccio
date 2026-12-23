@@ -10,10 +10,16 @@ export interface BonusTier {
   bonus: number;
 }
 
+export interface PresaleTier {
+  threshold: number;
+  rate: number;
+}
+
 export interface AppSettings {
   id: number;
   team_name: string;
   presale_commission: number;
+  presale_tiers: PresaleTier[];
   table_rate_no_guest: number;
   table_rate_guest: number;
   default_lista_cost: number;
@@ -108,6 +114,7 @@ export interface FullEvent extends EventRecord {
 
 export interface CommissionRules {
   presale_commission: number;
+  presale_tiers: PresaleTier[];
   table_rate_no_guest: number;
   table_rate_guest: number;
   bonus_tiers: BonusTier[];
@@ -153,6 +160,9 @@ export interface EventSummary {
   oneToOnePresales: number;
   revenueTables: number;
   revenueTotal: number;
+  presaleRate: number;
+  nextPresaleTier: PresaleTier | null;
+  pxToNextPresaleTier: number;
   tableRate: number;
   bonusAmount: number;
   nextBonusTier: BonusTier | null;

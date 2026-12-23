@@ -6,6 +6,7 @@ import type {
   EventSummary,
   EventTable,
   FullEvent,
+  PresaleTier,
   PrSummary,
   TableComputed,
 } from '../types';
@@ -14,6 +15,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   id: 1,
   team_name: 'Lollo & Ciccio',
   presale_commission: 1,
+  presale_tiers: [],
   table_rate_no_guest: 0.1,
   table_rate_guest: 0.08,
   default_lista_cost: 0,
@@ -95,10 +97,40 @@ export function evaluateBonusTiers(
   return { bonusAmount: matchedBonus, nextTier, amountToNext };
 }
 
+export function evaluatePresaleTiers(
+  pxPresales: number,
+  mode: EventMode,
+  baseRate: number,
+  tiers: PresaleTier[]
+): { rate: number; nextTier: PresaleTier | null; pxToNext: number } {
+  const sortedAsc = [...tiers]
+    .map((t) => ({ threshold: Math.round(Number(t.threshold) || 0), rate: Number(t.rate) || 0 }))
+    .filter((t) => t.threshold > 0 && t.rate >= 0)
+    .sort((a, b) => a.threshold - b.threshold);
+
+  if (mode === '-') {
+    return { rate: 0, nextTier: sortedAsc[0] ?? null, pxToNext: 0 };
+  }
+
+  let matchedRate = Number(baseRate) || 0;
+  let nextTier: PresaleTier | null = null;
+  for (const tier of sortedAsc) {
+    if (pxPresales >= tier.threshold) {
+      matchedRate = tier.rate;
+    } else if (!nextTier) {
+      nextTier = tier;
+    }
+  }
+
+  const pxToNext = nextTier ? Math.max(0, nextTier.threshold - pxPresales) : 0;
+  return { rate: matchedRate, nextTier, pxToNext };
+}
+
 export function resolveRules(event: FullEvent, settings: AppSettings): CommissionRules {
   const ov = event.commission_config;
   return {
     presale_commission: ov?.presale_commission ?? Number(settings.presale_commission ?? 1),
+    presale_tiers: ov?.presale_tiers ?? settings.presale_tiers ?? DEFAULT_SETTINGS.presale_tiers,
     table_rate_no_guest: ov?.table_rate_no_guest ?? Number(settings.table_rate_no_guest ?? 0.1),
     table_rate_guest: ov?.table_rate_guest ?? Number(settings.table_rate_guest ?? 0.08),
     bonus_tiers: ov?.bonus_tiers ?? settings.bonus_tiers ?? DEFAULT_SETTINGS.bonus_tiers,
@@ -220,6 +252,11 @@ export function computeEventSummary(
   const totalPrNotes = round2(promoterOrder.reduce((acc, pid) => acc + byPromoter[pid].noteAmount, 0));
   const mancantiTotal = round2(scaricoTotal + generalNoteAmount + totalPrNotes - scaricatoTotal);
 
+  const {
+    rate: presaleRate,
+    nextTier: nextPresaleTier,
+    pxToNext: pxToNextPresaleTier,
+  } = evaluatePresaleTiers(pxPresales, event.mode, rules.presale_commission, rules.presale_tiers);
   const tableRate = getTableRate(event.mode, rules);
   const { bonusAmount, nextTier, amountToNext } = evaluateBonusTiers(
     revenueTotal,
@@ -228,7 +265,7 @@ export function computeEventSummary(
   );
 
   const isModeDisabled = event.mode === '-';
-  const bustaPresales = isModeDisabled ? 0 : round2(pxPresales * rules.presale_commission);
+  const bustaPresales = isModeDisabled ? 0 : round2(pxPresales * presaleRate);
   const bustaTables = isModeDisabled ? 0 : round2(revenueTables * tableRate);
   const formulaBustaTotal = isModeDisabled ? 0 : round2(bustaPresales + bustaTables + bonusAmount);
   const isBustaOverridden = event.busta_override !== null && event.busta_override !== undefined;
@@ -247,7 +284,7 @@ export function computeEventSummary(
       b.bustaTotal = 0;
       continue;
     }
-    b.bustaPresales = round2(b.pxPresales * rules.presale_commission);
+    b.bustaPresales = round2(b.pxPresales * presaleRate);
     b.bustaTables = round2(b.revenueTables * tableRate);
 
     let bonusShareRatio = 0;
@@ -281,6 +318,9 @@ export function computeEventSummary(
     oneToOnePresales,
     revenueTables,
     revenueTotal,
+    presaleRate,
+    nextPresaleTier,
+    pxToNextPresaleTier,
     tableRate,
     bonusAmount,
     nextBonusTier: nextTier,

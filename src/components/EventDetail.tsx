@@ -800,9 +800,17 @@ export function EventDetail({
                   <div>
                     <span style={{ color: 'var(--ink-secondary)' }}>Prevendite: </span>
                     <strong>
-                      {summary.pxPresales} × {formatEur(rules.presale_commission, true)} ={' '}
+                      {summary.pxPresales} × {formatEur(summary.presaleRate, true)} ={' '}
                       {formatEur(summary.bustaPresales, true)}
                     </strong>
+                    {summary.nextPresaleTier && summary.pxToNextPresaleTier > 0 && (
+                      <span
+                        className="ml-2 text-[11.5px] font-medium"
+                        style={{ color: 'var(--ink-tertiary)' }}
+                      >
+                        (−{summary.pxToNextPresaleTier} preve a {formatEur(summary.nextPresaleTier.rate, true)}/preve)
+                      </span>
+                    )}
                   </div>
                   <div>
                     <span style={{ color: 'var(--ink-secondary)' }}>Tavoli ({event.mode}): </span>

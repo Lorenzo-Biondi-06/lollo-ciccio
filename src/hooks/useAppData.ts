@@ -33,6 +33,9 @@ function normalizeSettings(row: Record<string, unknown> | null): AppSettings {
     id: 1,
     team_name: String(row.team_name ?? DEFAULT_SETTINGS.team_name),
     presale_commission: toNumber(row.presale_commission, 1),
+    presale_tiers: Array.isArray(row.presale_tiers)
+      ? (row.presale_tiers as AppSettings['presale_tiers'])
+      : DEFAULT_SETTINGS.presale_tiers,
     table_rate_no_guest: toNumber(row.table_rate_no_guest, 0.1),
     table_rate_guest: toNumber(row.table_rate_guest, 0.08),
     default_lista_cost: toNumber(row.default_lista_cost, 0),

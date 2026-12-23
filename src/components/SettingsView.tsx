@@ -48,6 +48,7 @@ import type {
   EventSummary,
   FullEvent,
   PresaleInputMode,
+  PresaleTier,
   Promoter,
   ScaricoStatus,
   ThemePreference,
@@ -148,6 +149,10 @@ export function SettingsView({
   // Bonus tier add form
   const [newTierThreshold, setNewTierThreshold] = useState(0);
   const [newTierBonus, setNewTierBonus] = useState(0);
+
+  // Presale tier add form
+  const [newPresaleTierThreshold, setNewPresaleTierThreshold] = useState(0);
+  const [newPresaleTierRate, setNewPresaleTierRate] = useState(0);
 
   // Scoped commission rule change confirmation modal
   const [pendingRuleChange, setPendingRuleChange] = useState<PendingRuleChange | null>(null);
@@ -327,6 +332,49 @@ export function SettingsView({
   ];
 
   const sortedTiers = [...settings.bonus_tiers].sort((a, b) => a.threshold - b.threshold);
+  const sortedPresaleTiers = [...(settings.presale_tiers ?? [])].sort(
+    (a, b) => a.threshold - b.threshold
+  );
+
+  const cleanPresaleTiers = (tiers: PresaleTier[]) =>
+    tiers
+      .map((t) => ({ threshold: Math.round(Number(t.threshold) || 0), rate: Number(t.rate) || 0 }))
+      .filter((t) => t.threshold > 0 && t.rate >= 0)
+      .sort((a, b) => b.threshold - a.threshold);
+
+  const handleRemovePresaleTier = (tier: PresaleTier) => {
+    const cleaned = cleanPresaleTiers(
+      (settings.presale_tiers ?? []).filter((t) => t.threshold !== tier.threshold)
+    );
+    requestRuleChange({
+      patch: { presale_tiers: cleaned },
+      title: 'Scaglioni prevendite',
+      detail: `Rimosso scaglione da ${tier.threshold} preve (${formatEur(tier.rate, true)}/preve)`,
+      successMessage: 'Scaglione prevendite rimosso',
+    });
+  };
+
+  const handleAddPresaleTier = () => {
+    const threshold = Math.round(newPresaleTierThreshold);
+    if (threshold <= 0 || newPresaleTierRate <= 0) {
+      toast.error('Inserisci una soglia preve e una provvigione maggiori di zero');
+      return;
+    }
+    const cleaned = cleanPresaleTiers([
+      ...(settings.presale_tiers ?? []).filter((t) => t.threshold !== threshold),
+      { threshold, rate: newPresaleTierRate },
+    ]);
+    requestRuleChange({
+      patch: { presale_tiers: cleaned },
+      title: 'Scaglioni prevendite',
+      detail: `Nuovo scaglione da ${threshold} preve → ${formatEur(newPresaleTierRate, true)}/preve`,
+      successMessage: 'Scaglione prevendite aggiunto',
+      onCommitted: () => {
+        setNewPresaleTierThreshold(0);
+        setNewPresaleTierRate(0);
+      },
+    });
+  };
 
   const cleanTiers = (tiers: BonusTier[]) =>
     tiers
@@ -620,6 +668,98 @@ export function SettingsView({
                         { value: 'equal', label: '50 / 50' },
                       ]}
                     />
+                  </div>
+                </div>
+              </div>
+
+              {/* Presale Tiers Editor */}
+              <div className="apple-surface rounded-[16px] overflow-hidden">
+                <div
+                  className="px-5 py-3.5"
+                  style={{ borderBottom: '0.5px solid var(--separator)' }}
+                >
+                  <h2 className="text-[15px] font-semibold">Scaglioni prevendite serata</h2>
+                  <p className="text-[12px] mt-0.5" style={{ color: 'var(--ink-secondary)' }}>
+                    Se le prevendite totali della serata raggiungono la soglia, si applica la tariffa €/preve dello scaglione al posto della base ({formatEur(settings.presale_commission, true)})
+                  </p>
+                </div>
+
+                <div className="apple-list">
+                  {sortedPresaleTiers.length === 0 ? (
+                    <div
+                      className="px-5 py-3 text-[13px]"
+                      style={{ color: 'var(--ink-tertiary)' }}
+                    >
+                      Nessuno scaglione attivo · si applica sempre la tariffa base ({formatEur(settings.presale_commission, true)} / preve)
+                    </div>
+                  ) : (
+                    sortedPresaleTiers.map((tier, idx) => (
+                      <div
+                        key={`${tier.threshold}-${idx}`}
+                        className="flex items-center justify-between gap-3 px-5 py-3 tabular-nums"
+                      >
+                        <div className="flex items-center gap-3 text-[14px]">
+                          <span style={{ color: 'var(--ink-secondary)' }}>Da</span>
+                          <strong className="font-semibold">{tier.threshold} preve</strong>
+                          <span style={{ color: 'var(--ink-tertiary)' }}>→</span>
+                          <span
+                            className="rounded-full px-2.5 py-0.5 text-[12px] font-semibold"
+                            style={{
+                              backgroundColor: 'color-mix(in srgb, var(--accent) 14%, transparent)',
+                              color: 'var(--accent)',
+                            }}
+                          >
+                            {formatEur(tier.rate, true)} / preve
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePresaleTier(tier)}
+                          aria-label={`Rimuovi scaglione ${tier.threshold} preve`}
+                          className="p-1.5 rounded-[8px] hover:bg-[var(--status-red-bg)] cursor-pointer"
+                          style={{ color: 'var(--status-red)' }}
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3"
+                    style={{ backgroundColor: 'var(--bg-hover)' }}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[12px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                        Da preve
+                      </span>
+                      <NumericCellInput
+                        value={newPresaleTierThreshold}
+                        integer
+                        onCommit={setNewPresaleTierThreshold}
+                        ariaLabel="Nuova soglia prevendite"
+                        className="w-24"
+                      />
+                      <span className="text-[12px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                        €/preve
+                      </span>
+                      <NumericCellInput
+                        value={newPresaleTierRate}
+                        prefix="€"
+                        onCommit={setNewPresaleTierRate}
+                        ariaLabel="Nuova provvigione prevendita"
+                        className="w-24"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddPresaleTier}
+                      className="inline-flex items-center gap-1 rounded-[9px] px-3 py-1.5 text-[13px] font-semibold text-white apple-press cursor-pointer"
+                      style={{ backgroundColor: 'var(--accent)' }}
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      Aggiungi scaglione
+                    </button>
                   </div>
                 </div>
               </div>

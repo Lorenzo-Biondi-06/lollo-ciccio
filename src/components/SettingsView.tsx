@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Calculator,
+  Calendar,
+  Check,
   Database,
   Download,
   Fingerprint,
@@ -11,6 +13,7 @@ import {
   Palette,
   Plus,
   ScanFace,
+  Search,
   Smartphone,
   Trash2,
   Users,
@@ -34,11 +37,13 @@ import {
   type BiometricCapability,
   type StoredPasskey,
 } from '../lib/biometrics';
+import { getActiveEventCutoffIso, isEventActive } from '../lib/events';
 import { exportEventsToCsv, formatDateShort, formatEur } from '../lib/format';
 import type {
   AppSettings,
   BonusSplitMode,
   BonusTier,
+  CommissionRules,
   EventMode,
   EventSummary,
   FullEvent,
@@ -78,6 +83,21 @@ const APPLE_COLORS = [
 ];
 
 type SettingsSection = 'rules' | 'venues' | 'team' | 'preferences' | 'account' | 'data';
+type CommissionScope = 'from_event' | 'future_only' | 'all_events';
+
+interface PendingRuleChange {
+  patch: Partial<CommissionRules>;
+  title: string;
+  detail: string;
+  successMessage: string;
+  onCommitted?: () => void;
+}
+
+const BONUS_SPLIT_LABELS: Record<BonusSplitMode, string> = {
+  revenue_proportional: 'Fatturato',
+  px_proportional: 'PX',
+  equal: '50 / 50',
+};
 
 export function SettingsView({
   settings,
@@ -94,6 +114,7 @@ export function SettingsView({
   userDisplayName,
   userPromoterId,
   onUpdateSettings,
+  onApplyCommissionRuleChange,
   onUpsertVenue,
   onUpsertPromoter,
   onLockNow,
@@ -113,6 +134,10 @@ export function SettingsView({
   userDisplayName: string;
   userPromoterId: string;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  onApplyCommissionRuleChange: (
+    patch: Partial<CommissionRules>,
+    affectedEventIds: Set<string>
+  ) => Promise<void>;
   onUpsertVenue: (venue: Partial<Venue> & { name: string }) => Promise<void>;
   onUpsertPromoter: (promoter: Promoter) => Promise<void>;
   onLockNow: () => void;
@@ -123,6 +148,101 @@ export function SettingsView({
   // Bonus tier add form
   const [newTierThreshold, setNewTierThreshold] = useState(0);
   const [newTierBonus, setNewTierBonus] = useState(0);
+
+  // Scoped commission rule change confirmation modal
+  const [pendingRuleChange, setPendingRuleChange] = useState<PendingRuleChange | null>(null);
+  const [ruleScope, setRuleScope] = useState<CommissionScope>('from_event');
+  const [ruleStartEventId, setRuleStartEventId] = useState<string>('');
+  const [ruleEventQuery, setRuleEventQuery] = useState('');
+  const [ruleSaving, setRuleSaving] = useState(false);
+
+  const activeCutoffIso = useMemo(() => getActiveEventCutoffIso(), []);
+
+  const eventsDesc = useMemo(() => {
+    return [...events].sort((a, b) => {
+      const dateCmp = b.event_date.localeCompare(a.event_date);
+      if (dateCmp !== 0) return dateCmp;
+      const createdCmp = (b.created_at ?? '').localeCompare(a.created_at ?? '');
+      if (createdCmp !== 0) return createdCmp;
+      return b.id.localeCompare(a.id);
+    });
+  }, [events]);
+
+  const affectedEventIds = useMemo(() => {
+    const set = new Set<string>();
+    if (ruleScope === 'future_only') return set;
+    if (ruleScope === 'all_events') {
+      for (const ev of eventsDesc) set.add(ev.id);
+      return set;
+    }
+    const startIdx = eventsDesc.findIndex((ev) => ev.id === ruleStartEventId);
+    if (startIdx === -1) return set;
+    for (let i = 0; i <= startIdx; i++) {
+      set.add(eventsDesc[i].id);
+    }
+    return set;
+  }, [ruleScope, ruleStartEventId, eventsDesc]);
+
+  const filteredRuleEvents = useMemo(() => {
+    const q = ruleEventQuery.trim().toLowerCase();
+    if (!q) return eventsDesc;
+    return eventsDesc.filter(
+      (ev) =>
+        ev.title.toLowerCase().includes(q) ||
+        ev.venue_name.toLowerCase().includes(q) ||
+        ev.event_date.includes(q)
+    );
+  }, [eventsDesc, ruleEventQuery]);
+
+  const requestRuleChange = (req: PendingRuleChange) => {
+    if (eventsDesc.length === 0) {
+      onUpdateSettings(req.patch).then(() => {
+        req.onCommitted?.();
+        toast.success(req.successMessage);
+      });
+      return;
+    }
+    const cutoffIso = getActiveEventCutoffIso();
+    const activeEventsAsc = eventsDesc
+      .filter((ev) => isEventActive(ev, cutoffIso))
+      .reverse();
+    if (activeEventsAsc.length > 0) {
+      setRuleScope('from_event');
+      setRuleStartEventId(activeEventsAsc[0].id);
+    } else {
+      setRuleScope('future_only');
+      setRuleStartEventId(eventsDesc[0].id);
+    }
+    setRuleEventQuery('');
+    setPendingRuleChange(req);
+  };
+
+  const handleConfirmRuleChange = async () => {
+    if (!pendingRuleChange || ruleSaving) return;
+    if (ruleScope === 'from_event' && !ruleStartEventId) {
+      toast.error('Seleziona la serata da cui applicare la modifica');
+      return;
+    }
+    setRuleSaving(true);
+    try {
+      await onApplyCommissionRuleChange(pendingRuleChange.patch, affectedEventIds);
+      pendingRuleChange.onCommitted?.();
+      const updatedCount = affectedEventIds.size;
+      const preservedCount = eventsDesc.length - updatedCount;
+      const scopeSuffix =
+        ruleScope === 'future_only'
+          ? ' · solo nuove serate future'
+          : ruleScope === 'all_events'
+            ? ` · tutte le ${updatedCount} serate`
+            : ` · ${updatedCount} ${updatedCount === 1 ? 'serata aggiornata' : 'serate aggiornate'}, ${preservedCount} invariate`;
+      toast.success(`${pendingRuleChange.successMessage}${scopeSuffix}`);
+      setPendingRuleChange(null);
+    } catch {
+      // Error toast & rollback handled in useAppData
+    } finally {
+      setRuleSaving(false);
+    }
+  };
 
   // Venue modal
   const [venueModalOpen, setVenueModalOpen] = useState(false);
@@ -208,11 +328,21 @@ export function SettingsView({
 
   const sortedTiers = [...settings.bonus_tiers].sort((a, b) => a.threshold - b.threshold);
 
-  const handleSaveTiers = (tiers: BonusTier[]) => {
-    const cleaned = tiers
+  const cleanTiers = (tiers: BonusTier[]) =>
+    tiers
       .filter((t) => t.threshold > 0 && t.bonus >= 0)
       .sort((a, b) => b.threshold - a.threshold);
-    onUpdateSettings({ bonus_tiers: cleaned });
+
+  const handleRemoveTier = (tier: BonusTier) => {
+    const cleaned = cleanTiers(
+      settings.bonus_tiers.filter((t) => t.threshold !== tier.threshold)
+    );
+    requestRuleChange({
+      patch: { bonus_tiers: cleaned },
+      title: 'Scaglioni bonus fatturato',
+      detail: `Rimossa soglia oltre ${formatEur(tier.threshold)} (+${formatEur(tier.bonus)})`,
+      successMessage: 'Scaglione bonus rimosso',
+    });
   };
 
   const handleAddTier = () => {
@@ -220,13 +350,20 @@ export function SettingsView({
       toast.error('Inserisci una soglia e un bonus maggiori di zero');
       return;
     }
-    handleSaveTiers([
+    const cleaned = cleanTiers([
       ...settings.bonus_tiers.filter((t) => t.threshold !== newTierThreshold),
       { threshold: newTierThreshold, bonus: newTierBonus },
     ]);
-    setNewTierThreshold(0);
-    setNewTierBonus(0);
-    toast.success('Scaglione bonus aggiunto');
+    requestRuleChange({
+      patch: { bonus_tiers: cleaned },
+      title: 'Scaglioni bonus fatturato',
+      detail: `Nuova soglia oltre ${formatEur(newTierThreshold)} → +${formatEur(newTierBonus)}`,
+      successMessage: 'Scaglione bonus aggiunto',
+      onCommitted: () => {
+        setNewTierThreshold(0);
+        setNewTierBonus(0);
+      },
+    });
   };
 
   const handleChangePin = async (e: React.FormEvent) => {
@@ -372,8 +509,12 @@ export function SettingsView({
                       value={settings.presale_commission}
                       prefix="€"
                       onCommit={(v) => {
-                        onUpdateSettings({ presale_commission: v });
-                        toast.success('Provvigione prevendita aggiornata');
+                        requestRuleChange({
+                          patch: { presale_commission: v },
+                          title: 'Provvigione per prevendita',
+                          detail: `${formatEur(settings.presale_commission, true)} → ${formatEur(v, true)}`,
+                          successMessage: 'Provvigione prevendita aggiornata',
+                        });
                       }}
                       ariaLabel="Provvigione per prevendita"
                       className="w-24 shrink-0"
@@ -391,8 +532,13 @@ export function SettingsView({
                       <NumericCellInput
                         value={Math.round(settings.table_rate_no_guest * 10000) / 100}
                         onCommit={(v) => {
-                          onUpdateSettings({ table_rate_no_guest: v / 100 });
-                          toast.success('Percentuale No ospite aggiornata');
+                          const oldPct = Math.round(settings.table_rate_no_guest * 10000) / 100;
+                          requestRuleChange({
+                            patch: { table_rate_no_guest: v / 100 },
+                            title: 'Percentuale tavoli · No ospite',
+                            detail: `${oldPct}% → ${v}%`,
+                            successMessage: 'Percentuale No ospite aggiornata',
+                          });
                         }}
                         ariaLabel="Percentuale tavoli No ospite"
                         className="w-20"
@@ -414,8 +560,13 @@ export function SettingsView({
                       <NumericCellInput
                         value={Math.round(settings.table_rate_guest * 10000) / 100}
                         onCommit={(v) => {
-                          onUpdateSettings({ table_rate_guest: v / 100 });
-                          toast.success('Percentuale Ospite aggiornata');
+                          const oldPct = Math.round(settings.table_rate_guest * 10000) / 100;
+                          requestRuleChange({
+                            patch: { table_rate_guest: v / 100 },
+                            title: 'Percentuale tavoli · Ospite',
+                            detail: `${oldPct}% → ${v}%`,
+                            successMessage: 'Percentuale Ospite aggiornata',
+                          });
                         }}
                         ariaLabel="Percentuale tavoli Ospite"
                         className="w-20"
@@ -455,8 +606,13 @@ export function SettingsView({
                       className="w-full sm:w-auto shrink-0"
                       value={settings.bonus_split_mode}
                       onChange={(m) => {
-                        onUpdateSettings({ bonus_split_mode: m });
-                        toast.success('Ripartizione bonus aggiornata');
+                        if (m === settings.bonus_split_mode) return;
+                        requestRuleChange({
+                          patch: { bonus_split_mode: m },
+                          title: 'Ripartizione bonus tra i PR',
+                          detail: `${BONUS_SPLIT_LABELS[settings.bonus_split_mode]} → ${BONUS_SPLIT_LABELS[m]}`,
+                          successMessage: 'Ripartizione bonus aggiornata',
+                        });
                       }}
                       options={[
                         { value: 'revenue_proportional', label: 'Fatturato' },
@@ -502,11 +658,7 @@ export function SettingsView({
                       </div>
                       <button
                         type="button"
-                        onClick={() =>
-                          handleSaveTiers(
-                            settings.bonus_tiers.filter((t) => t.threshold !== tier.threshold)
-                          )
-                        }
+                        onClick={() => handleRemoveTier(tier)}
                         aria-label={`Rimuovi soglia ${tier.threshold}`}
                         className="p-1.5 rounded-[8px] hover:bg-[var(--status-red-bg)] cursor-pointer"
                         style={{ color: 'var(--status-red)' }}
@@ -1404,6 +1556,334 @@ export function SettingsView({
             </button>
           </div>
         </form>
+      </AppleModal>
+
+      {/* Commission Rule Scope & Event Picker Modal */}
+      <AppleModal
+        open={pendingRuleChange !== null}
+        onClose={() => {
+          if (!ruleSaving) setPendingRuleChange(null);
+        }}
+        title="Da quale serata applicare?"
+        subtitle={
+          pendingRuleChange
+            ? `${pendingRuleChange.title}: ${pendingRuleChange.detail}`
+            : undefined
+        }
+        maxWidth="max-w-[520px]"
+      >
+        {pendingRuleChange && (
+          <div className="space-y-3.5">
+            {/* Scope Options */}
+            <div className="space-y-2" role="radiogroup" aria-label="Ambito di applicazione">
+              {/* 1. From specific event */}
+              <div
+                className="rounded-[13px] overflow-hidden transition-colors"
+                style={{
+                  backgroundColor:
+                    ruleScope === 'from_event'
+                      ? 'var(--bg-surface-secondary)'
+                      : 'var(--bg-surface)',
+                  border:
+                    ruleScope === 'from_event'
+                      ? '1.5px solid var(--accent)'
+                      : '1px solid var(--separator)',
+                }}
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={ruleScope === 'from_event'}
+                  onClick={() => setRuleScope('from_event')}
+                  className="w-full flex items-start gap-3 px-3.5 py-3 text-left apple-press cursor-pointer"
+                >
+                  <span
+                    className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                    style={{
+                      backgroundColor:
+                        ruleScope === 'from_event' ? 'var(--accent)' : 'transparent',
+                      border:
+                        ruleScope === 'from_event'
+                          ? 'none'
+                          : '1.5px solid var(--separator-strong)',
+                    }}
+                  >
+                    {ruleScope === 'from_event' && (
+                      <Check className="h-3 w-3 text-white" strokeWidth={3} aria-hidden="true" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14px] font-semibold">
+                      A partire da una serata specifica
+                    </div>
+                    <div className="text-[12px] mt-0.5" style={{ color: 'var(--ink-secondary)' }}>
+                      La serata scelta e tutte le successive usano la nuova regola; le precedenti restano invariate
+                    </div>
+                  </div>
+                </button>
+
+                {ruleScope === 'from_event' && (
+                  <div
+                    className="px-3.5 pb-3 pt-1 space-y-2"
+                    style={{ borderTop: '0.5px solid var(--separator)' }}
+                  >
+                    {eventsDesc.length > 6 && (
+                      <div className="relative">
+                        <Search
+                          className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5"
+                          style={{ color: 'var(--ink-tertiary)' }}
+                          aria-hidden="true"
+                        />
+                        <input
+                          type="text"
+                          value={ruleEventQuery}
+                          onChange={(e) => setRuleEventQuery(e.target.value)}
+                          placeholder="Cerca serata o locale…"
+                          aria-label="Cerca serata"
+                          className="apple-input w-full rounded-[9px] pl-8 pr-3 py-1.5 text-[16px] md:text-[13px]"
+                        />
+                      </div>
+                    )}
+
+                    <div
+                      className="max-h-[220px] sm:max-h-[240px] overflow-y-auto rounded-[10px] divide-y"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        border: '0.5px solid var(--separator)',
+                        borderColor: 'var(--separator)',
+                      }}
+                    >
+                      {filteredRuleEvents.length === 0 ? (
+                        <div
+                          className="px-3 py-5 text-center text-[13px]"
+                          style={{ color: 'var(--ink-tertiary)' }}
+                        >
+                          Nessuna serata trovata
+                        </div>
+                      ) : (
+                        filteredRuleEvents.map((ev) => {
+                          const isStart = ev.id === ruleStartEventId;
+                          const isAffected = affectedEventIds.has(ev.id);
+                          const active = isEventActive(ev, activeCutoffIso);
+                          return (
+                            <button
+                              key={ev.id}
+                              type="button"
+                              onClick={() => setRuleStartEventId(ev.id)}
+                              className="w-full flex items-center justify-between gap-2.5 px-3 py-2.5 text-left transition-colors cursor-pointer apple-press"
+                              style={{
+                                backgroundColor: isStart
+                                  ? 'color-mix(in srgb, var(--accent) 12%, transparent)'
+                                  : undefined,
+                                borderColor: 'var(--separator)',
+                              }}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-[13.5px] font-semibold truncate">
+                                    {ev.title}
+                                  </span>
+                                  {active && (
+                                    <span
+                                      className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold shrink-0"
+                                      style={{
+                                        backgroundColor: 'var(--status-orange-bg)',
+                                        color: 'var(--status-orange)',
+                                      }}
+                                    >
+                                      Attiva
+                                    </span>
+                                  )}
+                                </div>
+                                <div
+                                  className="flex items-center gap-1.5 text-[11.5px] tabular-nums truncate mt-0.5"
+                                  style={{ color: 'var(--ink-secondary)' }}
+                                >
+                                  <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>{formatDateShort(ev.event_date)}</span>
+                                  <span>·</span>
+                                  <span className="truncate">{ev.venue_name}</span>
+                                  {ev.is_busta_paid && (
+                                    <>
+                                      <span>·</span>
+                                      <span style={{ color: 'var(--status-green)' }}>Saldata</span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+
+                              <span
+                                className="rounded-full px-2 py-0.5 text-[11px] font-semibold shrink-0 whitespace-nowrap"
+                                style={
+                                  isStart
+                                    ? {
+                                        backgroundColor: 'var(--accent)',
+                                        color: '#FFFFFF',
+                                      }
+                                    : isAffected
+                                      ? {
+                                          backgroundColor: 'var(--status-green-bg)',
+                                          color: 'var(--status-green)',
+                                        }
+                                      : {
+                                          backgroundColor: 'var(--bg-surface-secondary)',
+                                          color: 'var(--ink-tertiary)',
+                                        }
+                                }
+                              >
+                                {isStart ? 'Da qui' : isAffected ? 'Aggiornata' : 'Invariata'}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Future events only */}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={ruleScope === 'future_only'}
+                onClick={() => setRuleScope('future_only')}
+                className="w-full flex items-start gap-3 rounded-[13px] px-3.5 py-3 text-left apple-press cursor-pointer transition-colors"
+                style={{
+                  backgroundColor:
+                    ruleScope === 'future_only'
+                      ? 'var(--bg-surface-secondary)'
+                      : 'var(--bg-surface)',
+                  border:
+                    ruleScope === 'future_only'
+                      ? '1.5px solid var(--accent)'
+                      : '1px solid var(--separator)',
+                }}
+              >
+                <span
+                  className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                  style={{
+                    backgroundColor:
+                      ruleScope === 'future_only' ? 'var(--accent)' : 'transparent',
+                    border:
+                      ruleScope === 'future_only'
+                        ? 'none'
+                        : '1.5px solid var(--separator-strong)',
+                  }}
+                >
+                  {ruleScope === 'future_only' && (
+                    <Check className="h-3 w-3 text-white" strokeWidth={3} aria-hidden="true" />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[14px] font-semibold">Solo nuove serate future</div>
+                  <div className="text-[12px] mt-0.5" style={{ color: 'var(--ink-secondary)' }}>
+                    Tutte le {eventsDesc.length} serate già presenti restano invariate
+                  </div>
+                </div>
+              </button>
+
+              {/* 3. All events (retroactive) */}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={ruleScope === 'all_events'}
+                onClick={() => setRuleScope('all_events')}
+                className="w-full flex items-start gap-3 rounded-[13px] px-3.5 py-3 text-left apple-press cursor-pointer transition-colors"
+                style={{
+                  backgroundColor:
+                    ruleScope === 'all_events'
+                      ? 'var(--bg-surface-secondary)'
+                      : 'var(--bg-surface)',
+                  border:
+                    ruleScope === 'all_events'
+                      ? '1.5px solid var(--accent)'
+                      : '1px solid var(--separator)',
+                }}
+              >
+                <span
+                  className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                  style={{
+                    backgroundColor:
+                      ruleScope === 'all_events' ? 'var(--accent)' : 'transparent',
+                    border:
+                      ruleScope === 'all_events'
+                        ? 'none'
+                        : '1.5px solid var(--separator-strong)',
+                  }}
+                >
+                  {ruleScope === 'all_events' && (
+                    <Check className="h-3 w-3 text-white" strokeWidth={3} aria-hidden="true" />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[14px] font-semibold">Tutte le serate (anche passate)</div>
+                  <div className="text-[12px] mt-0.5" style={{ color: 'var(--ink-secondary)' }}>
+                    Ricalcola retroattivamente tutte le {eventsDesc.length} serate in archivio
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            {/* Live Impact Summary */}
+            <div
+              className="rounded-[11px] px-3.5 py-2.5 text-[12.5px] tabular-nums"
+              style={{
+                backgroundColor: 'var(--bg-surface-secondary)',
+                color: 'var(--ink-secondary)',
+              }}
+            >
+              {ruleScope === 'future_only' ? (
+                <span>
+                  <strong style={{ color: 'var(--ink-primary)' }}>0 serate</strong> modificate ·{' '}
+                  <strong style={{ color: 'var(--ink-primary)' }}>{eventsDesc.length}</strong>{' '}
+                  invariate · attiva dalle prossime serate
+                </span>
+              ) : ruleScope === 'all_events' ? (
+                <span>
+                  <strong style={{ color: 'var(--status-orange)' }}>
+                    Tutte le {eventsDesc.length} serate
+                  </strong>{' '}
+                  verranno ricalcolate con la nuova regola
+                </span>
+              ) : (
+                <span>
+                  <strong style={{ color: 'var(--ink-primary)' }}>
+                    {affectedEventIds.size}{' '}
+                    {affectedEventIds.size === 1 ? 'serata aggiornata' : 'serate aggiornate'}
+                  </strong>{' '}
+                  (+ future) ·{' '}
+                  <strong style={{ color: 'var(--ink-primary)' }}>
+                    {eventsDesc.length - affectedEventIds.size}
+                  </strong>{' '}
+                  precedenti invariate
+                </span>
+              )}
+            </div>
+
+            {/* Footer Actions */}
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={ruleSaving}
+                onClick={() => setPendingRuleChange(null)}
+                className="w-full sm:w-auto rounded-[10px] px-4 py-2.5 sm:py-2 text-[14px] font-medium apple-press cursor-pointer disabled:opacity-50"
+                style={{ backgroundColor: 'var(--bg-surface-secondary)' }}
+              >
+                Annulla
+              </button>
+              <button
+                type="button"
+                disabled={ruleSaving || (ruleScope === 'from_event' && !ruleStartEventId)}
+                onClick={handleConfirmRuleChange}
+                className="w-full sm:w-auto rounded-[10px] px-5 py-2.5 sm:py-2 text-[14px] font-semibold text-white apple-press cursor-pointer disabled:opacity-50"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                {ruleSaving ? 'Salvataggio…' : 'Applica modifica'}
+              </button>
+            </div>
+          </div>
+        )}
       </AppleModal>
     </div>
   );

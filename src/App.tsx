@@ -572,6 +572,7 @@ export default function App() {
                     userDisplayName={currentAccount.displayName}
                     userPromoterId={currentAccount.promoterId}
                     onUpdateSettings={data.updateSettings}
+                    onApplyCommissionRuleChange={data.applyCommissionRuleChange}
                     onUpsertVenue={data.upsertVenue}
                     onUpsertPromoter={data.upsertPromoter}
                     onLockNow={() => {

@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import { computeEventSummary, DEFAULT_SETTINGS } from '../lib/calculations';
 import type {
   AppSettings,
+  CommissionRules,
   EventMode,
   EventPresale,
   EventPrReconciliation,
@@ -1086,6 +1087,93 @@ export function useAppData(isAuthenticated: boolean) {
     [settings, startSaving, endSaving]
   );
 
+  const applyCommissionRuleChange = useCallback(
+    async (patch: Partial<CommissionRules>, affectedEventIds: Set<string>) => {
+      const changedKeys = Object.keys(patch) as (keyof CommissionRules)[];
+      if (changedKeys.length === 0) return;
+
+      const prevSettings = settings;
+      const nextSettings: AppSettings = { ...prevSettings, ...patch };
+
+      const eventUpdates: { id: string; commission_config: Partial<CommissionRules> | null }[] = [];
+      const updatedConfigById = new Map<string, Partial<CommissionRules> | null>();
+
+      for (const ev of eventsRef.current) {
+        const isAffected = affectedEventIds.has(ev.id);
+        const nextConfig: Partial<CommissionRules> = ev.commission_config
+          ? { ...ev.commission_config }
+          : {};
+        let changed = false;
+
+        if (isAffected) {
+          for (const key of changedKeys) {
+            if (nextConfig[key] !== undefined) {
+              delete nextConfig[key];
+              changed = true;
+            }
+          }
+        } else {
+          for (const key of changedKeys) {
+            if (nextConfig[key] === undefined) {
+              (nextConfig as Record<string, unknown>)[key] = prevSettings[key];
+              changed = true;
+            }
+          }
+        }
+
+        if (changed) {
+          const finalConfig = Object.keys(nextConfig).length > 0 ? nextConfig : null;
+          eventUpdates.push({ id: ev.id, commission_config: finalConfig });
+          updatedConfigById.set(ev.id, finalConfig);
+        }
+      }
+
+      setSettings(nextSettings);
+      if (updatedConfigById.size > 0) {
+        setEvents((prev) =>
+          prev.map((ev) =>
+            updatedConfigById.has(ev.id)
+              ? { ...ev, commission_config: updatedConfigById.get(ev.id) ?? null }
+              : ev
+          )
+        );
+      }
+
+      startSaving();
+      try {
+        // Persist frozen/cleared per-event rules first so other clients never see a transient miscalculation
+        const CHUNK_SIZE = 20;
+        for (let i = 0; i < eventUpdates.length; i += CHUNK_SIZE) {
+          const chunk = eventUpdates.slice(i, i + CHUNK_SIZE);
+          const results = await Promise.all(
+            chunk.map((u) =>
+              supabase
+                .from('events')
+                .update({ commission_config: u.commission_config })
+                .eq('id', u.id)
+            )
+          );
+          const firstErr = results.find((r) => r.error)?.error;
+          if (firstErr) throw firstErr;
+        }
+
+        const { error: settingsErr } = await supabase
+          .from('app_settings')
+          .upsert({ ...nextSettings, id: 1 }, { onConflict: 'id' });
+        if (settingsErr) throw settingsErr;
+
+        endSaving(false);
+      } catch (err) {
+        console.error(err);
+        endSaving(true);
+        toast.error('Errore salvataggio regole buste');
+        await fetchAll(true, true);
+        throw err;
+      }
+    },
+    [settings, startSaving, endSaving, fetchAll]
+  );
+
   const upsertVenue = useCallback(
     async (venue: Partial<Venue> & { name: string }) => {
       startSaving();
@@ -1198,6 +1286,7 @@ export function useAppData(isAuthenticated: boolean) {
     updateTable,
     deleteTable,
     updateSettings,
+    applyCommissionRuleChange,
     upsertVenue,
     upsertPromoter,
   };
